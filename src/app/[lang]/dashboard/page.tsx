@@ -1,7 +1,8 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
-import { AlertCircle, ArrowRight, Clock, FileText, Inbox, Landmark, ShoppingCart, TrendingUp, Wallet } from '@/components/icons';
+import { AlertCircle, ArrowRight, CheckSquare, Clock, FileText, History, Inbox, Landmark, ShoppingCart, TrendingUp, Wallet } from '@/components/icons';
 import { getDashboardData } from './actions';
+import { activityLabel } from '@/lib/work-queue';
 
 function fmt(n: number) {
   return n.toLocaleString('bg-BG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -61,22 +62,30 @@ async function DashboardReady({ lang }: { lang: string }) {
   const dueSoonAmount = data?.upcomingDeadlines?.dueSoonAmount ?? 0;
   const bankReview = data?.needsReview?.transactions ?? 0;
   const docsReview = data?.needsReview?.documents ?? 0;
+  const invoiceReview = data?.needsReview?.invoices ?? 0;
   const vatIssues = data?.needsReview?.vatIssues ?? 0;
   const inboxOpen = data?.overviewStats?.inboxOpenItems ?? 0;
+  const approvalsPending = data?.overviewStats?.approvalsPending ?? 0;
+  const recentActivity = data?.recentActivity ?? [];
 
   const lead = overdueCount > 0
     ? `${overdueCount} просрочени фактури за ${fmt(overdueAmount)} €. Това е първата работа за днес.`
-    : dueSoonCount > 0
-      ? `${dueSoonCount} издадени фактури с падеж до 7 дни, общо ${fmt(dueSoonAmount)} €.`
-      : 'Няма просрочени фактури и няма падеж в следващите 7 дни.';
+    : approvalsPending > 0
+      ? `${approvalsPending} записа чакат одобрение.`
+      : inboxOpen > 0
+        ? `${inboxOpen} входящи записа за преглед.`
+        : dueSoonCount > 0
+          ? `${dueSoonCount} издадени фактури с падеж до 7 дни, общо ${fmt(dueSoonAmount)} €.`
+          : 'Няма просрочени фактури и няма чакащо одобрение.';
 
   const work = [
-    { href: `/${lang}/dashboard/invoices`, label: 'Просрочени продажби', detail: overdueCount > 0 ? `${fmt(overdueAmount)} €` : 'Няма', count: overdueCount, icon: AlertCircle },
-    { href: `/${lang}/dashboard/invoices`, label: 'Падеж до 7 дни', detail: dueSoonCount > 0 ? `${fmt(dueSoonAmount)} €` : 'Няма', count: dueSoonCount, icon: Clock },
-    { href: `/${lang}/dashboard/banking`, label: 'Банкови редове за преглед', detail: 'От качено CSV', count: bankReview, icon: Landmark },
-    { href: `/${lang}/dashboard/documents`, label: 'Документи за преглед', detail: 'След разпознаване', count: docsReview, icon: FileText },
-    { href: `/${lang}/dashboard/vat`, label: 'ДДС грешки по фактури', detail: 'Статус на е-фактура', count: vatIssues, icon: AlertCircle },
-    { href: `/${lang}/dashboard/ai-inbox`, label: 'Отворени входящи записи', detail: 'Не са AI съвет', count: inboxOpen, icon: Inbox },
+    { href: `/${lang}/dashboard/invoices?tab=overdue`, label: 'Просрочени продажби', detail: overdueCount > 0 ? `${fmt(overdueAmount)} €` : 'Няма', count: overdueCount, icon: AlertCircle },
+    { href: `/${lang}/dashboard/invoices?tab=needs_review`, label: 'Фактури за преглед', detail: 'Дубликат или липсващи данни', count: invoiceReview, icon: FileText },
+    { href: `/${lang}/dashboard/banking/reconciliation`, label: 'Банкови редове за преглед', detail: 'Опашка след CSV', count: bankReview, icon: Landmark },
+    { href: `/${lang}/dashboard/documents?review=1`, label: 'Документи за преглед', detail: 'След разпознаване', count: docsReview, icon: FileText },
+    { href: `/${lang}/dashboard/vat`, label: 'ДДС проблеми', detail: 'Липсващ ЕИК при начислен ДДС', count: vatIssues, icon: AlertCircle },
+    { href: `/${lang}/dashboard/ai-inbox`, label: 'Отворени входящи записи', detail: 'Аномалии и липсващи данни', count: inboxOpen, icon: Inbox },
+    { href: `/${lang}/dashboard/approvals`, label: 'Чакащи одобрения', detail: 'Човек решава преди записа', count: approvalsPending, icon: CheckSquare },
   ];
 
   const jumps = [
@@ -142,21 +151,44 @@ async function DashboardReady({ lang }: { lang: string }) {
           </div>
         </section>
 
-        <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 lg:col-span-2">
-          <h2 className="text-base font-semibold text-white">Къде се върши</h2>
-          <div className="mt-4 grid grid-cols-1 gap-3">
-            {jumps.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                className="cursor-pointer rounded-xl border border-white/8 px-4 py-3 outline-none transition-colors hover:border-[#7c3aed]/50 hover:bg-[#7c3aed]/10 focus-visible:ring-2 focus-visible:ring-violet-500/60"
-              >
-                <span className="block text-sm font-semibold text-white">{item.label}</span>
-                <span className="mt-0.5 block text-xs text-zinc-500">{item.text}</span>
-              </Link>
-            ))}
-          </div>
-        </section>
+        <div className="space-y-4 lg:col-span-2">
+          <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+            <h2 className="text-base font-semibold text-white">Къде се върши</h2>
+            <div className="mt-4 grid grid-cols-1 gap-3">
+              {jumps.map((item) => (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className="cursor-pointer rounded-xl border border-white/8 px-4 py-3 outline-none transition-colors hover:border-[#7c3aed]/50 hover:bg-[#7c3aed]/10 focus-visible:ring-2 focus-visible:ring-violet-500/60"
+                >
+                  <span className="block text-sm font-semibold text-white">{item.label}</span>
+                  <span className="mt-0.5 block text-xs text-zinc-500">{item.text}</span>
+                </Link>
+              ))}
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+              <History size={16} className="text-[#a78bfa]" />
+              Последни действия
+            </h2>
+            <div className="mt-4 space-y-3">
+              {recentActivity.length === 0 ? (
+                <p className="text-sm text-zinc-500">Още няма записана работа от преглед или одобрение.</p>
+              ) : recentActivity.map((item) => (
+                <div key={item.id} className="flex items-start justify-between gap-3">
+                  <p className="text-sm text-zinc-200">{activityLabel(item.action)}</p>
+                  <p className="shrink-0 text-xs text-zinc-500">
+                    {item.createdAt
+                      ? new Date(item.createdAt).toLocaleString('bg-BG', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+                      : ''}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
       </div>
     </div>
   );

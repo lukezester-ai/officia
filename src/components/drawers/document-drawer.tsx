@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { FileText, CheckCircle, Clock, FileKey, Zap, LayoutList, Download } from 'lucide-react';
 import { toast } from 'sonner';
 import { getCounterparties } from '@/app/[lang]/dashboard/counterparties/actions';
-import { createDocumentInvoice, createDocumentTask, linkDocumentToClient } from '@/app/[lang]/dashboard/documents/actions';
+import { createDocumentInvoice, createDocumentTask, linkDocumentToClient, markDocumentReviewed } from '@/app/[lang]/dashboard/documents/actions';
 
 function LinkClient({ documentId, linkedName, onLinked }: { documentId: string; linkedName?: string | null; onLinked: (name: string) => void }) {
   const [clients, setClients] = useState<{ id: string; name: string }[]>([]);
@@ -54,9 +54,10 @@ function LinkClient({ documentId, linkedName, onLinked }: { documentId: string; 
   );
 }
 
-export function DocumentDrawer({ document, open, onOpenChange, onLinked, onInvoiced }: { document: any, open: boolean, onOpenChange: (open: boolean) => void, onLinked?: (name: string) => void, onInvoiced?: (invoiceNumber: string) => void }) {
+export function DocumentDrawer({ document, open, onOpenChange, onLinked, onInvoiced, onReviewed }: { document: any, open: boolean, onOpenChange: (open: boolean) => void, onLinked?: (name: string) => void, onInvoiced?: (invoiceNumber: string) => void, onReviewed?: (aiStatus: string) => void }) {
   const [savingTask, setSavingTask] = useState(false);
   const [savingInvoice, setSavingInvoice] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
   if (!document) return null;
 
   async function createInvoice() {
@@ -71,6 +72,18 @@ export function DocumentDrawer({ document, open, onOpenChange, onLinked, onInvoi
     toast.success(res.already
       ? `Фактура ${res.invoiceNumber} вече е в списъка.`
       : `Фактура ${res.invoiceNumber} е в Чернови.`);
+  }
+
+  async function markReviewed() {
+    setReviewing(true);
+    const res = await markDocumentReviewed(document.id);
+    setReviewing(false);
+    if (!res.success) {
+      toast.error(res.error || 'Прегледът не беше записан.');
+      return;
+    }
+    onReviewed?.(res.aiStatus);
+    toast.success('Документът е маркиран като прегледан.');
   }
 
   async function createTask() {
@@ -127,6 +140,10 @@ export function DocumentDrawer({ document, open, onOpenChange, onLinked, onInvoi
               <Button variant="outline" className="justify-start gap-2" onClick={createTask} disabled={savingTask}>
                 <Clock size={16} />
                 {savingTask ? 'Запис...' : 'Създай задача'}
+              </Button>
+              <Button variant="outline" className="justify-start gap-2" onClick={markReviewed} disabled={reviewing}>
+                <CheckCircle size={16} className="text-emerald-500" />
+                {reviewing ? 'Запис...' : 'Маркирай като прегледан'}
               </Button>
               {document.fileUrl ? (
                 <a href={`/api/documents/${document.id}`} className="inline-flex items-center justify-start gap-2 rounded-md border border-input bg-background px-3 py-2 text-sm hover:bg-accent">

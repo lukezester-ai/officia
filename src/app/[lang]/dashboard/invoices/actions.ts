@@ -12,6 +12,8 @@ import { revalidatePath } from 'next/cache';
 
 import { requireTenant } from '@/lib/auth/get-tenant';
 import { parseUuidParam } from '@/lib/utils/ids';
+import { recordWork, tenantActor } from '@/lib/work-queue';
+import { aiInboxItems } from '@/lib/db/schema/ai_inbox';
 import { ensureAutoJournalForInvoice } from '@/lib/accounting/auto-journal';
 import { syncStockFromSalesInvoice } from '@/lib/inventory/auto-stock';
 
@@ -202,7 +204,9 @@ export async function issueInvoice(id: string) {
     const [invoice] = await db.select().from(invoices).where(and(eq(invoices.id, id), eq(invoices.tenantId, tenant.id)));
     if (!invoice) return { success: false, error: 'Не е намерена' };
 
+    const { userId } = await tenantActor();
     await db.update(invoices).set({ status: 'issued' }).where(and(eq(invoices.id, id), eq(invoices.tenantId, tenant.id)));
+    await recordWork({ tenantId: tenant.id, userId, action: 'invoice_issued', entityType: 'invoice', entityId: id });
     await ensureAutoJournalForInvoice(id, tenant.id);
     await syncStockFromSalesInvoice(id, tenant.id);
 
@@ -239,7 +243,9 @@ export async function markInvoicePaid(id: string) {
   try {
     const tenant = await getTenant();
     if (!tenant) return { success: false, error: 'Липсва Tenant' };
+    const { userId } = await tenantActor();
     await db.update(invoices).set({ status: 'paid' }).where(and(eq(invoices.id, id), eq(invoices.tenantId, tenant.id)));
+    await recordWork({ tenantId: tenant.id, userId, action: 'invoice_paid', entityType: 'invoice', entityId: id });
     revalidatePath('/', 'layout');
     return { success: true };
   } catch (error: any) {
@@ -459,5 +465,32 @@ export async function checkInvoiceDuplicate(invoiceId: string) {
   } catch (error) {
     console.error('[check-invoice-duplicate]', error);
     return { success: false as const, error: 'Проверката не мина.' };
+  }
+}
+
+export async function markInvoiceReviewed(invoiceId: string) {
+  try {
+    const { tenantId, userId } = await tenantActor();
+    const id = parseUuidParam(invoiceId);
+    if (!id) return { success: false as const, error: 'Фактурата не е от този акаунт.' };
+
+    const [invoice] = await db.update(invoices)
+      .set({ aiStatus: 'reviewed', reviewStatus: 'reviewed', updatedAt: new Date() })
+      .where(and(eq(invoices.id, id), eq(invoices.tenantId, tenantId)))
+      .returning({ id: invoices.id });
+    if (!invoice) return { success: false as const, error: 'Фактурата не е от този акаунт.' };
+
+    await db.update(aiInboxItems).set({ status: 'resolved', updatedAt: new Date() }).where(and(
+      eq(aiInboxItems.tenantId, tenantId),
+      eq(aiInboxItems.sourceType, 'invoice'),
+      eq(aiInboxItems.sourceId, invoice.id),
+      eq(aiInboxItems.status, 'open'),
+    ));
+    await recordWork({ tenantId, userId, action: 'invoice_reviewed', entityType: 'invoice', entityId: invoice.id });
+    revalidatePath('/', 'layout');
+    return { success: true as const, aiStatus: 'reviewed' as const };
+  } catch (error) {
+    console.error('[mark-invoice-reviewed]', error);
+    return { success: false as const, error: 'Прегледът не беше записан.' };
   }
 }

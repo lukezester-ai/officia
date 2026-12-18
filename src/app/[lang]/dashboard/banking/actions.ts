@@ -9,6 +9,7 @@ import { and, desc, eq, inArray } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { autoCloseMatchedDocument } from '@/lib/matching/auto-close';
 import { requireTenant } from '@/lib/auth/get-tenant';
+import { recordWork, tenantActor } from '@/lib/work-queue';
 import { BankStatementParser } from '@/lib/accounting/bank-parser';
 import { isValidIban, normalizeIban } from '@/lib/banking/iban';
 import { buildPaymentCsv, validatePaymentLine, type PaymentKind } from '@/lib/banking/payment-file';
@@ -92,9 +93,10 @@ export async function createBankAccount(accountData: { name?: string; iban?: str
 
 export async function reconcileTransaction(id: string) {
   try {
-    const { tenantId } = await requireTenant();
+    const { tenantId, userId } = await tenantActor();
     await assertOwnedTransaction(id, tenantId);
-    await db.update(bankTransactions).set({ isReconciled: true }).where(eq(bankTransactions.id, id));
+    await db.update(bankTransactions).set({ isReconciled: true, reviewRequired: false }).where(eq(bankTransactions.id, id));
+    await recordWork({ tenantId, userId, action: 'bank_reconciled', entityType: 'transaction', entityId: id });
     revalidatePath('/', 'layout');
     return { success: true };
   } catch (error: any) {
@@ -118,7 +120,7 @@ export async function getTransactionsForReview() {
 
 export async function acceptMatch(id: string) {
   try {
-    const { tenantId } = await requireTenant();
+    const { tenantId, userId } = await tenantActor();
     await assertOwnedTransaction(id, tenantId);
     await db.update(bankTransactions).set({
       matchStatus: 'confirmed',
@@ -127,6 +129,7 @@ export async function acceptMatch(id: string) {
     }).where(eq(bankTransactions.id, id));
 
     await autoCloseMatchedDocument(id);
+    await recordWork({ tenantId, userId, action: 'bank_match_accepted', entityType: 'transaction', entityId: id });
 
     revalidatePath('/', 'layout');
     return { success: true };
@@ -137,14 +140,15 @@ export async function acceptMatch(id: string) {
 
 export async function rejectMatch(id: string) {
   try {
-    const { tenantId } = await requireTenant();
+    const { tenantId, userId } = await tenantActor();
     await assertOwnedTransaction(id, tenantId);
     await db.update(bankTransactions).set({
       matchStatus: 'rejected',
       matchedInvoiceId: null,
       matchedExpenseId: null,
-      reviewRequired: true
+      reviewRequired: false
     }).where(eq(bankTransactions.id, id));
+    await recordWork({ tenantId, userId, action: 'bank_match_rejected', entityType: 'transaction', entityId: id });
 
     revalidatePath('/', 'layout');
     return { success: true };

@@ -4,6 +4,7 @@ import { db } from '@/lib/db/db';
 import { invoices } from '@/lib/db/schema/invoices';
 import { purchaseInvoices } from '@/lib/db/schema/purchase-invoices';
 import { requireTenant } from '@/lib/auth/get-tenant';
+import { recordWork, tenantActor } from '@/lib/work-queue';
 import { desc, and, eq, inArray, isNull, ne, or } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { parseUuidParam } from '@/lib/utils/ids';
@@ -98,7 +99,7 @@ export async function getVatData() {
 
 export async function correctVatEik(kind: 'sales' | 'purchase', invoiceId: string, eik: string) {
   try {
-    const { tenantId } = await requireTenant();
+    const { tenantId, userId } = await tenantActor();
     const id = parseUuidParam(invoiceId);
     if (!id || (kind !== 'sales' && kind !== 'purchase')) {
       return { success: false, error: 'Невалидна фактура.' };
@@ -124,6 +125,14 @@ export async function correctVatEik(kind: 'sales' | 'purchase', invoiceId: strin
       if (!rows.length) return { success: false, error: 'Фактурата не е намерена.' };
     }
 
+    await recordWork({
+      tenantId,
+      userId,
+      action: 'vat_eik_corrected',
+      entityType: kind === 'sales' ? 'invoice' : 'purchase_invoice',
+      entityId: id,
+      details: normalized,
+    });
     revalidatePath('/', 'layout');
     return { success: true, eik: normalized };
   } catch (error: any) {

@@ -1,12 +1,28 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
 import { getInboxItems, resolveInboxItem } from "./actions";
-import { Loader2, AlertTriangle, CheckCircle, Clock } from "lucide-react";
+import { Loader2, AlertTriangle, CheckCircle, Clock, ArrowRight } from "lucide-react";
+import { workItemHref } from "@/lib/work-queue";
+
+type InboxItem = {
+  id: string;
+  title: string;
+  description?: string | null;
+  priority?: string | null;
+  sourceType?: string | null;
+  sourceId?: string | null;
+  createdAt?: Date | string | null;
+};
 
 export default function InboxClient() {
-  const [items, setItems] = useState<any[]>([]);
+  const params = useParams<{ lang: string }>();
+  const lang = params?.lang || "bg";
+  const [items, setItems] = useState<InboxItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
 
   useEffect(() => {
     loadItems();
@@ -23,28 +39,30 @@ export default function InboxClient() {
     setLoading(false);
   };
 
-  const handleResolve = async (id: string, resolution: "accepted" | "rejected" | "snoozed" | "resolved") => {
+  const handleResolve = async (id: string, resolution: "snoozed" | "resolved") => {
+    setBusy(id);
     await resolveInboxItem(id, resolution);
-    loadItems(); // Refresh
+    setBusy(null);
+    loadItems();
   };
 
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center py-20 text-zinc-400">
-        <Loader2 className="animate-spin w-8 h-8 mb-4 text-violet-500" />
-        <p>Зареждане на AI Inbox...</p>
+        <Loader2 className="mb-4 h-8 w-8 animate-spin text-violet-500" />
+        <p>Зареждане на входящите записи...</p>
       </div>
     );
   }
 
   if (items.length === 0) {
     return (
-      <div className="text-center py-20">
-        <div className="w-16 h-16 bg-emerald-100 rounded-full flex items-center justify-center mx-auto mb-4">
-          <CheckCircle className="text-emerald-500 w-8 h-8" />
+      <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-6 py-16 text-center">
+        <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/10">
+          <CheckCircle className="text-emerald-400" size={32} />
         </div>
-        <h2 className="text-xl font-bold text-slate-800 dark:text-slate-200">Всичко е наред</h2>
-        <p className="text-slate-500">Няма нови аномалии за преглед.</p>
+        <h2 className="text-xl font-bold text-white">Всичко е наред</h2>
+        <p className="mt-1 text-zinc-500">Няма нови записи за преглед.</p>
       </div>
     );
   }
@@ -52,45 +70,52 @@ export default function InboxClient() {
   return (
     <div className="space-y-4">
       {items.map((item) => {
-        const isCritical = item.priority === 'critical';
-        const isHigh = item.priority === 'high';
-        
+        const isCritical = item.priority === "critical";
+        const isHigh = item.priority === "high";
+        const href = workItemHref(lang, item.sourceType, item.sourceId);
+
         return (
-          <div key={item.id} className={`p-6 rounded-2xl border ${
-            isCritical ? 'bg-rose-50 border-rose-200 dark:bg-rose-950/20 dark:border-rose-900/50' :
-            isHigh ? 'bg-amber-50 border-amber-200 dark:bg-amber-950/20 dark:border-amber-900/50' :
-            'bg-white border-slate-200 dark:bg-slate-900 dark:border-slate-800'
-          }`}>
-            <div className="flex gap-4 items-start">
+          <div
+            key={item.id}
+            className={`rounded-2xl border p-6 ${
+              isCritical
+                ? "border-rose-500/30 bg-rose-500/10"
+                : isHigh
+                  ? "border-amber-500/30 bg-amber-500/10"
+                  : "border-white/10 bg-white/[0.03]"
+            }`}
+          >
+            <div className="flex items-start gap-4">
               <div className="mt-1">
-                {isCritical ? <AlertTriangle className="text-rose-500" size={24} /> :
-                 isHigh ? <AlertTriangle className="text-amber-500" size={24} /> :
-                 <AlertTriangle className="text-violet-500" size={24} />}
+                <AlertTriangle className={isCritical ? "text-rose-400" : isHigh ? "text-amber-400" : "text-violet-400"} size={22} />
               </div>
               <div className="flex-1">
-                <div className="flex justify-between items-start mb-2">
-                  <h3 className={`font-bold text-lg ${
-                    isCritical ? 'text-rose-700 dark:text-rose-400' :
-                    isHigh ? 'text-amber-700 dark:text-amber-400' :
-                    'text-slate-800 dark:text-slate-200'
-                  }`}>{item.title}</h3>
-                  <span className="text-xs text-slate-500 flex items-center gap-1">
+                <div className="mb-2 flex items-start justify-between gap-3">
+                  <h3 className="text-lg font-semibold text-white">{item.title}</h3>
+                  <span className="flex items-center gap-1 text-xs text-zinc-500">
                     <Clock size={12} />
-                    {new Date(item.createdAt).toLocaleDateString()}
+                    {item.createdAt ? new Date(item.createdAt).toLocaleDateString("bg-BG") : ""}
                   </span>
                 </div>
-                <p className="text-slate-600 dark:text-slate-400 mb-4">{item.description}</p>
-                
-                <div className="flex gap-2">
-                  <button 
-                    onClick={() => handleResolve(item.id, 'resolved')}
-                    className="bg-emerald-500 hover:bg-emerald-600 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors"
+                <p className="mb-4 text-sm text-zinc-400">{item.description}</p>
+                <div className="flex flex-wrap gap-2">
+                  <Link
+                    href={href}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-4 py-2 text-sm text-zinc-200 hover:bg-white/5"
+                  >
+                    Отвори записа <ArrowRight size={14} />
+                  </Link>
+                  <button
+                    disabled={busy === item.id}
+                    onClick={() => handleResolve(item.id, "resolved")}
+                    className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
                   >
                     Маркирай като проверено
                   </button>
-                  <button 
-                    onClick={() => handleResolve(item.id, 'snoozed')}
-                    className="bg-slate-200 hover:bg-slate-300 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300 px-4 py-2 rounded-lg text-sm font-medium transition-colors"
+                  <button
+                    disabled={busy === item.id}
+                    onClick={() => handleResolve(item.id, "snoozed")}
+                    className="rounded-lg border border-white/10 px-4 py-2 text-sm text-zinc-300 hover:bg-white/5 disabled:opacity-50"
                   >
                     Отложи
                   </button>

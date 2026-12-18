@@ -13,6 +13,8 @@ import { eq, desc, and } from 'drizzle-orm';
 import { TaskGenerator } from '@/workflows/task-generator';
 import { revalidatePath } from 'next/cache';
 import { saveArchiveFile } from '@/lib/documents/files';
+import { recordWork, tenantActor } from '@/lib/work-queue';
+import { aiInboxItems } from '@/lib/db/schema/ai_inbox';
 
 export async function uploadAndAnalyzeDocument(formData: FormData) {
   try {
@@ -121,11 +123,40 @@ export async function linkDocumentToClient(documentId: string, counterpartyId: s
       .returning({ id: documents.id });
     if (!doc) return { success: false as const, error: 'Документът не е от този акаунт.' };
 
+    const { userId } = await tenantActor();
+    await recordWork({ tenantId, userId, action: 'document_linked', entityType: 'document', entityId: doc.id, details: client.name });
     revalidatePath('/', 'layout');
     return { success: true as const, counterpartyName: client.name };
   } catch (error) {
     console.error('[link-document]', error);
     return { success: false as const, error: 'Документът не беше свързан.' };
+  }
+}
+
+export async function markDocumentReviewed(documentId: string) {
+  try {
+    const { tenantId, userId } = await tenantActor();
+    const id = parseUuidParam(documentId);
+    if (!id) return { success: false as const, error: 'Документът не е от този акаунт.' };
+
+    const [doc] = await db.update(documents)
+      .set({ aiStatus: 'reviewed' })
+      .where(and(eq(documents.id, id), eq(documents.tenantId, tenantId)))
+      .returning({ id: documents.id });
+    if (!doc) return { success: false as const, error: 'Документът не е от този акаунт.' };
+
+    await db.update(aiInboxItems).set({ status: 'resolved', updatedAt: new Date() }).where(and(
+      eq(aiInboxItems.tenantId, tenantId),
+      eq(aiInboxItems.sourceType, 'document'),
+      eq(aiInboxItems.sourceId, doc.id),
+      eq(aiInboxItems.status, 'open'),
+    ));
+    await recordWork({ tenantId, userId, action: 'document_reviewed', entityType: 'document', entityId: doc.id });
+    revalidatePath('/', 'layout');
+    return { success: true as const, aiStatus: 'reviewed' as const };
+  } catch (error) {
+    console.error('[mark-document-reviewed]', error);
+    return { success: false as const, error: 'Прегледът не беше записан.' };
   }
 }
 

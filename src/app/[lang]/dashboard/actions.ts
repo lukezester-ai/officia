@@ -13,6 +13,8 @@ import { requireTenant } from "@/lib/auth/get-tenant";
 import { cache } from "react";
 import { getInvoiceEffectiveAmount } from "@/lib/utils/invoice-amount";
 import { sofiaToday, splitIssuedByDue } from "@/lib/reports/invoice-snapshot";
+import { vatLineAmounts, VAT_PURCHASE_STATUSES, VAT_SALES_STATUSES } from "@/lib/tax/vat-period";
+import { listRecentActivity } from "@/lib/work-queue";
 
 const PAID = new Set(["paid", "платена"]);
 const CANCELLED = new Set(["cancelled", "canceled", "void", "storno"]);
@@ -26,7 +28,7 @@ export const getDashboardData = cache(async () => {
   const { tenantId } = await requireTenant();
   if (!tenantId) throw new Error("Unauthorized");
 
-  const [tenantInvoices, tenantPurchases, openInbox, pendingApprovals, txForReview, docsForReview] = await Promise.all([
+  const [tenantInvoices, tenantPurchases, openInbox, pendingApprovals, txForReview, docsForReview, recentActivity] = await Promise.all([
     db
       .select({
         id: invoices.id,
@@ -34,6 +36,7 @@ export const getDashboardData = cache(async () => {
         dueDate: invoices.dueDate,
         aiStatus: invoices.aiStatus,
         einvoiceStatus: invoices.einvoiceStatus,
+        counterpartyEik: invoices.counterpartyEik,
         subtotal: invoices.subtotal,
         netAmount: invoices.netAmount,
         vatAmount: invoices.vatAmount,
@@ -48,6 +51,9 @@ export const getDashboardData = cache(async () => {
         id: purchaseInvoices.id,
         status: purchaseInvoices.status,
         totalAmount: purchaseInvoices.totalAmount,
+        vatAmount: purchaseInvoices.vatAmount,
+        netAmount: purchaseInvoices.netAmount,
+        supplierEik: purchaseInvoices.supplierEik,
       })
       .from(purchaseInvoices)
       .where(eq(purchaseInvoices.tenantId, tenantId)),
@@ -73,10 +79,13 @@ export const getDashboardData = cache(async () => {
       .select({ id: documents.id })
       .from(documents)
       .where(and(eq(documents.tenantId, tenantId), eq(documents.aiStatus, "needs_review"))),
+    listRecentActivity(tenantId, 8),
   ]);
 
   const unpaidInvoices = tenantInvoices.filter((i) => !PAID.has(i.status || "") && !CANCELLED.has(i.status || ""));
-  const invoicesForReview = tenantInvoices.filter((i) => i.aiStatus === "needs_review");
+  const invoicesForReview = tenantInvoices.filter(
+    (i) => i.aiStatus === "needs_review" || i.aiStatus === "duplicate_suspected",
+  );
   const dueSplit = splitIssuedByDue(
     tenantInvoices.map((invoice) => ({
       status: invoice.status,
@@ -85,7 +94,15 @@ export const getDashboardData = cache(async () => {
     })),
     sofiaToday(),
   );
-  const vatIssues = tenantInvoices.filter((i) => i.einvoiceStatus === "error").length;
+  const salesVatIssues = tenantInvoices.filter((i) => {
+    if (!VAT_SALES_STATUSES.includes((i.status || "") as (typeof VAT_SALES_STATUSES)[number])) return false;
+    return vatLineAmounts(i).vat > 0 && !i.counterpartyEik;
+  }).length;
+  const purchaseVatIssues = tenantPurchases.filter((p) => {
+    if (!VAT_PURCHASE_STATUSES.includes((p.status || "") as (typeof VAT_PURCHASE_STATUSES)[number])) return false;
+    return vatLineAmounts(p).vat > 0 && !p.supplierEik;
+  }).length;
+  const vatIssues = salesVatIssues + purchaseVatIssues;
 
   const billed = tenantInvoices.filter((i) => i.status === "issued" || PAID.has(i.status || ""));
   const outstanding = tenantInvoices.filter((i) => i.status === "issued");
@@ -112,6 +129,7 @@ export const getDashboardData = cache(async () => {
       vatIssues,
     },
     upcomingDeadlines: dueSplit,
-    aiRecommendations: openInbox.slice(0, 5)
+    aiRecommendations: openInbox.slice(0, 5),
+    recentActivity,
   };
 });

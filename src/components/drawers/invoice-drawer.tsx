@@ -5,7 +5,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { FileText, CheckCircle, Clock, Zap, ArrowRight, Building, Calendar, DollarSign } from 'lucide-react';
 import { toast } from 'sonner';
-import { checkInvoiceDuplicate, createInvoiceTask, linkInvoiceToBankMove, listInvoiceBankMoves } from '@/app/[lang]/dashboard/invoices/actions';
+import { checkInvoiceDuplicate, createInvoiceTask, linkInvoiceToBankMove, listInvoiceBankMoves, markInvoiceReviewed } from '@/app/[lang]/dashboard/invoices/actions';
+import { requestInvoiceApproval } from '@/app/[lang]/dashboard/approvals/actions';
 import { getInvoiceEffectiveAmount } from '@/lib/utils/invoice-amount';
 
 function BankLink({ invoiceId, linked, onLinked }: { invoiceId: string; linked?: string | null; onLinked: (transactionId: string) => void }) {
@@ -68,6 +69,8 @@ function fmt(n: number) {
 export function InvoiceDrawer({ invoice, open, onOpenChange, onChecked, onBankLinked }: { invoice: any, open: boolean, onOpenChange: (open: boolean) => void, onChecked?: (aiStatus: string | null) => void, onBankLinked?: (transactionId: string) => void }) {
   const [checking, setChecking] = useState(false);
   const [savingTask, setSavingTask] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
+  const [requesting, setRequesting] = useState(false);
   if (!invoice) return null;
 
   async function checkDuplicate() {
@@ -85,6 +88,29 @@ export function InvoiceDrawer({ invoice, open, onOpenChange, onChecked, onBankLi
     }
     const numbers = res.matches.map((row) => row.invoiceNumber).filter(Boolean).join(', ');
     toast.error(`Съвпада с фактура ${numbers}.`);
+  }
+
+  async function markReviewed() {
+    setReviewing(true);
+    const res = await markInvoiceReviewed(invoice.id);
+    setReviewing(false);
+    if (!res.success) {
+      toast.error(res.error || 'Прегледът не беше записан.');
+      return;
+    }
+    onChecked?.(res.aiStatus);
+    toast.success('Фактурата е маркирана като прегледана.');
+  }
+
+  async function sendForApproval() {
+    setRequesting(true);
+    const res = await requestInvoiceApproval(invoice.id);
+    setRequesting(false);
+    if (!res.success) {
+      toast.error(res.error || 'Одобрението не беше записано.');
+      return;
+    }
+    toast.success(res.already ? 'Одобрението вече чака.' : 'Изпратена е за одобрение.');
   }
 
   async function createTask() {
@@ -147,6 +173,14 @@ export function InvoiceDrawer({ invoice, open, onOpenChange, onChecked, onBankLi
               <Button variant="outline" className="justify-start gap-2 hover:bg-white/10 border-white/10 bg-white/5 text-zinc-300" onClick={createTask} disabled={savingTask}>
                 <Clock size={16} />
                 {savingTask ? 'Запис...' : 'Създай задача'}
+              </Button>
+              <Button variant="outline" className="justify-start gap-2 hover:bg-white/10 border-white/10 bg-white/5 text-zinc-300" onClick={markReviewed} disabled={reviewing}>
+                <CheckCircle size={16} className="text-emerald-500" />
+                {reviewing ? 'Запис...' : 'Маркирай като прегледана'}
+              </Button>
+              <Button variant="outline" className="justify-start gap-2 hover:bg-white/10 border-white/10 bg-white/5 text-zinc-300" onClick={sendForApproval} disabled={requesting}>
+                <ArrowRight size={16} />
+                {requesting ? 'Запис...' : 'Изпрати за одобрение'}
               </Button>
             </div>
           </div>
