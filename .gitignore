@@ -47,3 +47,17 @@ next-env.d.ts
 # uploaded contract and archive files
 /data/contract-files/
 /data/archive-files/
+
+# Local / generated artifacts
+.clerk/.tmp/
+playwright-report/
+playwright/.clerk/
+test-results/
+*.local
+commit.ps1
+drop.ts
+user_prompt.txt
+fix-currency.js
+test-*.ts
+test-*.js
+run-migration.mjs
