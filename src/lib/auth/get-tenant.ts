@@ -2,7 +2,14 @@ import { auth } from '@clerk/nextjs/server';
 import { db, getClient } from '@/lib/db/db';
 import { sql } from 'drizzle-orm';
 import { cache } from 'react';
-import { bindRequestRlsContext, rlsAls, setRlsGucs } from '@/lib/db/rls-session';
+import {
+  bindRequestRlsContext,
+  createRlsStore,
+  enterRlsStore,
+  rlsAls,
+  setRlsGucs,
+  type RlsStore,
+} from '@/lib/db/rls-session';
 import { assertApplicationDbRole } from '@/lib/db/assert-app-role';
 import { provisionClerkUser } from '@/lib/auth/provision-user';
 
@@ -22,10 +29,12 @@ function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
   });
 }
 
+const getRequestRlsStore = cache((): RlsStore => createRlsStore());
+
 /**
  * Clerk → reserved DB session → membership → tenant RLS GUCs.
  */
-async function resolveTenant() {
+async function resolveTenant(requestStore: RlsStore) {
   const { userId } = await auth();
 
   if (!userId) {
@@ -38,6 +47,7 @@ async function resolveTenant() {
   const store = await bindRequestRlsContext({
     client,
     clerkId: userId,
+    store: requestStore,
   });
 
   return rlsAls.run(store, async () => {
@@ -100,7 +110,16 @@ async function resolveTenant() {
     const tRows: any = await db.execute(
       sql`SELECT id, name, bulstat, vat_number, address, plan, subscription_status, trial_ends_at, created_at FROM tenants WHERE id = ${tenantId} LIMIT 1`
     );
-    tenant = Array.isArray(tRows) ? tRows[0] : tRows?.rows?.[0] ?? null;
+    const rawTenant = Array.isArray(tRows) ? tRows[0] : tRows?.rows?.[0] ?? null;
+    if (rawTenant) {
+      tenant = {
+        ...rawTenant,
+        vatNumber: rawTenant.vatNumber ?? rawTenant.vat_number ?? null,
+        subscriptionStatus: rawTenant.subscriptionStatus ?? rawTenant.subscription_status ?? null,
+        trialEndsAt: rawTenant.trialEndsAt ?? rawTenant.trial_ends_at ?? null,
+        createdAt: rawTenant.createdAt ?? rawTenant.created_at ?? null,
+      };
+    }
 
     if (!tenant) {
       throw new Error('Tenant access denied');
@@ -110,11 +129,18 @@ async function resolveTenant() {
   });
 }
 
-export const requireTenant = cache(() =>
-  withDeadline(resolveTenant(), 12_000).catch((error: unknown) => {
+const resolveTenantCached = cache((store: RlsStore) =>
+  withDeadline(resolveTenant(store), 12_000).catch((error: unknown) => {
     if (error instanceof Error && (error.message === 'timeout' || error.message === 'RLS session timed out')) {
       throw new Error('Връзката с базата не отговори навреме.');
     }
     throw error;
   }),
 );
+
+export function requireTenant() {
+  // Synchronously bind the per-request store BEFORE awaiting so the caller's
+  // AsyncLocalStorage context retains the RLS-scoped DB for subsequent queries.
+  const store = enterRlsStore(getRequestRlsStore());
+  return resolveTenantCached(store);
+}

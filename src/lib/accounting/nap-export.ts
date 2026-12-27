@@ -31,10 +31,11 @@ function padString(str: string | null | undefined, length: number, padChar: stri
   return s.padEnd(length, padChar);
 }
 
-function formatNumber(num: number | null | undefined, length: number): string {
+function formatNumber(num: number | string | null | undefined, length: number): string {
   // НАП изисква числата да са с 2 знака след запетаята и закръглени
-  if (num === null || num === undefined) num = 0;
-  const s = num.toFixed(2);
+  const parsed = Number(num ?? 0);
+  const safe = Number.isFinite(parsed) ? parsed : 0;
+  const s = safe.toFixed(2);
   return s.padStart(length, ' ');
 }
 

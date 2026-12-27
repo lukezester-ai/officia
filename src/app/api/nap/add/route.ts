@@ -33,8 +33,8 @@ async function addNapIntegration(req: Request) {
       .returning();
 
     return NextResponse.json({ success: true, integrationId: record.id }, { status: 201 });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('[NAP Add] error', err);
-    return NextResponse.json({ error: 'Unexpected error', details: err.message }, { status: 500 });
+    return NextResponse.json({ error: 'Възникна грешка при запазване на НАП интеграцията' }, { status: 500 });
   }
 }

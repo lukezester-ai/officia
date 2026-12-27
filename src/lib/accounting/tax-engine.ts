@@ -4,25 +4,40 @@ import { vatJournals } from '@/lib/db/schema/vat_journals';
 import { ReportEngine } from './report-engine';
 import { eq, and, sql } from 'drizzle-orm';
 
+function escapeXml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function formatYmd(year: number, month: number, day: number): string {
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
 export class TaxEngine {
 
   // ДДС декларация (по година и месец)
   static async generateDDSDeclaration(tenantId: string, year: number, month: number) {
-    // Начало и край на месеца
-    const periodStart = new Date(year, month - 1, 1);
-    const periodEnd = new Date(year, month, 0); // последен ден на месеца
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const periodStartStr = formatYmd(year, month, 1);
+    const periodEndStr = formatYmd(year, month, lastDay);
 
-    const sales = await this.getVATTotal(tenantId, 'sales', year, month);
-    const purchases = await this.getVATTotal(tenantId, 'purchases', year, month);
+    const sales = await this.getVATTotals(tenantId, 'sales', year, month);
+    const purchases = await this.getVATTotals(tenantId, 'purchases', year, month);
 
-    const payableVAT = sales - purchases;
+    const payableVAT = sales.vat - purchases.vat;
 
     const report = {
-      periodStart: periodStart.toISOString().split('T')[0],
-      periodEnd: periodEnd.toISOString().split('T')[0],
-      salesVAT: sales,
-      purchasesVAT: purchases,
-      payableVAT: payableVAT,
+      periodStart: periodStartStr,
+      periodEnd: periodEndStr,
+      salesNet: sales.net,
+      salesVAT: sales.vat,
+      purchasesNet: purchases.net,
+      purchasesVAT: purchases.vat,
+      payableVAT,
       rate: 20, // 20% стандартна ставка
     };
 
@@ -32,7 +47,7 @@ export class TaxEngine {
       type: 'dds',
       periodStart: report.periodStart,
       periodEnd: report.periodEnd,
-      totalAmount: payableVAT.toString(),
+      totalAmount: payableVAT.toFixed(2),
       data: report,
       status: 'draft',
     }).returning();
@@ -42,8 +57,8 @@ export class TaxEngine {
 
   // Данък печалба (Corporate Tax)
   static async generateProfitTax(tenantId: string, year: number) {
-    const periodStart = new Date(year, 0, 1);
-    const periodEnd = new Date(year, 11, 31);
+    const periodStart = new Date(Date.UTC(year, 0, 1, 0, 0, 0, 0));
+    const periodEnd = new Date(Date.UTC(year, 11, 31, 23, 59, 59, 999));
 
     // Извличане на PnL от съществуващия ReportEngine
     const pnl = await ReportEngine.generatePnL(tenantId, periodStart, periodEnd);
@@ -51,84 +66,97 @@ export class TaxEngine {
 
     const report = {
       year,
-      accountingProfit: accountingProfit,
-      taxableProfit: accountingProfit, // тук могат да се прилагат данъчни преобразувания в бъдеще
+      accountingProfit,
+      taxableProfit: accountingProfit,
       taxRate: 10,
-      taxAmount: accountingProfit > 0 ? accountingProfit * 0.10 : 0,
+      taxAmount: accountingProfit > 0 ? Number((accountingProfit * 0.10).toFixed(2)) : 0,
     };
 
     const result = await db.insert(taxDeclarations).values({
       tenantId,
       type: 'profit_tax',
-      periodStart: periodStart.toISOString().split('T')[0],
-      periodEnd: periodEnd.toISOString().split('T')[0],
-      totalAmount: report.taxAmount.toString(),
+      periodStart: formatYmd(year, 1, 1),
+      periodEnd: formatYmd(year, 12, 31),
+      totalAmount: report.taxAmount.toFixed(2),
       data: report,
-      status: 'draft'
+      status: 'draft',
     }).returning();
 
     return result[0];
   }
 
-  // Помощен метод за сумиране на ДДС от vatJournals
-  private static async getVATTotal(tenantId: string, type: 'sales' | 'purchases', year: number, month: number): Promise<number> {
+  // Помощен метод за сумиране на данъчна основа и ДДС от vatJournals
+  private static async getVATTotals(
+    tenantId: string,
+    type: 'sales' | 'purchases',
+    year: number,
+    month: number,
+  ): Promise<{ net: number; vat: number }> {
     const result = await db.select({
-      totalVAT: sql<number>`COALESCE(SUM(${vatJournals.vatAmount}), 0)`
+      totalNet: sql<number>`COALESCE(SUM(${vatJournals.netAmount}), 0)`,
+      totalVAT: sql<number>`COALESCE(SUM(${vatJournals.vatAmount}), 0)`,
     })
-    .from(vatJournals)
-    .where(and(
-      eq(vatJournals.tenantId, tenantId),
-      eq(vatJournals.type, type),
-      eq(vatJournals.periodYear, year),
-      eq(vatJournals.periodMonth, month)
-    ));
+      .from(vatJournals)
+      .where(and(
+        eq(vatJournals.tenantId, tenantId),
+        eq(vatJournals.type, type),
+        eq(vatJournals.periodYear, year),
+        eq(vatJournals.periodMonth, month),
+      ));
 
-    return Number(result[0]?.totalVAT || 0);
+    return {
+      net: Number(result[0]?.totalNet || 0),
+      vat: Number(result[0]?.totalVAT || 0),
+    };
   }
 
   // ==================== XML ЕКСПОРТ ЗА НАП ====================
-  static async generateDDSXml(declarationId: string) {
-    const declarations = await db.select().from(taxDeclarations).where(eq(taxDeclarations.id, declarationId));
+  static async generateDDSXml(declarationId: string, tenantId: string) {
+    const declarations = await db
+      .select()
+      .from(taxDeclarations)
+      .where(and(eq(taxDeclarations.id, declarationId), eq(taxDeclarations.tenantId, tenantId)));
     const declaration = declarations[0];
 
-    if (!declaration) throw new Error("Декларацията не е намерена");
+    if (!declaration) throw new Error('Декларацията не е намерена');
 
     // Взимаме данните за фирмата (tenant)
     const { tenants } = await import('@/lib/db/schema/tenants');
-    const tenantRecords = await db.select().from(tenants).where(eq(tenants.id, declaration.tenantId));
+    const tenantRecords = await db.select().from(tenants).where(eq(tenants.id, tenantId));
     const company = tenantRecords[0] || { bulstat: '', name: 'Неизвестна фирма', address: '' };
 
-    const xml = this.buildDDSXmlForNAP(declaration.data, company);
-    return xml;
+    return this.buildDDSXmlForNAP(declaration.data, company);
   }
 
   private static buildDDSXmlForNAP(data: any, company: any): string {
-    const salesVAT = Number(data.salesVAT) || 0;
-    const purchasesVAT = Number(data.purchasesVAT) || 0;
-    const payableVAT = Number(data.payableVAT) || 0;
+    const salesVAT = Number(data?.salesVAT) || 0;
+    const purchasesVAT = Number(data?.purchasesVAT) || 0;
+    const salesNet = data?.salesNet !== undefined ? Number(data.salesNet) || 0 : salesVAT / 0.2;
+    const purchasesNet = data?.purchasesNet !== undefined ? Number(data.purchasesNet) || 0 : purchasesVAT / 0.2;
+    const payableVAT = Number(data?.payableVAT) || 0;
 
     return `<?xml version="1.0" encoding="UTF-8"?>
 <Декларация xmlns="http://nap.bg">
   <Идентификация>
-    <ЕИК>${company.bulstat || ''}</ЕИК>
-    <Име>${company.name}</Име>
-    <Адрес>${company.address || ''}</Адрес>
+    <ЕИК>${escapeXml(company.bulstat || '')}</ЕИК>
+    <Име>${escapeXml(company.name || '')}</Име>
+    <Адрес>${escapeXml(company.address || '')}</Адрес>
   </Идентификация>
 
   <Период>
-    <Начало>${data.periodStart}</Начало>
-    <Край>${data.periodEnd}</Край>
+    <Начало>${escapeXml(data?.periodStart || '')}</Начало>
+    <Край>${escapeXml(data?.periodEnd || '')}</Край>
   </Период>
 
   <Данни>
     <Продажби>
       <Общо>${salesVAT.toFixed(2)}</Общо>
-      <Облагаеми>${(salesVAT / 0.2).toFixed(2)}</Облагаеми>
+      <Облагаеми>${salesNet.toFixed(2)}</Облагаеми>
     </Продажби>
 
     <Покупки>
       <Общо>${purchasesVAT.toFixed(2)}</Общо>
-      <Облагаеми>${(purchasesVAT / 0.2).toFixed(2)}</Облагаеми>
+      <Облагаеми>${purchasesNet.toFixed(2)}</Облагаеми>
     </Покупки>
 
     <Резултат>
@@ -155,21 +183,21 @@ export class TaxEngine {
       const dds = parsed.Декларация;
 
       if (!dds) {
-        return { valid: false, errors: ["Липсва коренният елемент <Декларация>"] };
+        return { valid: false, errors: ['Липсва коренният елемент <Декларация>'] };
       }
 
       if (!dds.Идентификация?.[0]?.ЕИК?.[0]) {
-        errors.push("Липсва ЕИК на фирмата.");
+        errors.push('Липсва ЕИК на фирмата.');
       }
 
       const payableVAT = parseFloat(dds.Данни?.[0]?.Резултат?.[0]?.ДДСЗаПлащане?.[0] || '0');
       if (payableVAT < 0) {
-        errors.push("Отрицателна стойност за ДДС за плащане.");
+        errors.push('Отрицателна стойност за ДДС за плащане.');
       }
 
       const salesVAT = parseFloat(dds.Данни?.[0]?.Продажби?.[0]?.Общо?.[0] || '0');
       if (isNaN(salesVAT)) {
-        errors.push("Грешен формат на ДДС Продажби.");
+        errors.push('Грешен формат на ДДС Продажби.');
       }
 
       return { valid: errors.length === 0, errors };

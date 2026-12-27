@@ -48,6 +48,9 @@ export async function POST(req: NextRequest) {
         content: typeof message.content === 'string' ? message.content.slice(0, MAX_MESSAGE_CHARS) : '',
       }))
       .filter((message: { content: string }) => message.content.trim().length > 0);
+    while (messages.length > 0 && messages[0].role !== 'user') {
+      messages.shift();
+    }
     messages.push({ role: 'user' as const, content: question });
 
     const model = (process.env.ANTHROPIC_MODEL || 'claude-haiku-4-5') as any;

@@ -1,6 +1,8 @@
 import Link from 'next/link';
 import { completeOpenBanking } from '../open-banking';
 
+export const dynamic = 'force-dynamic';
+
 export default async function BankingConnectedPage({
   params,
   searchParams,
@@ -10,7 +12,7 @@ export default async function BankingConnectedPage({
 }) {
   const { lang } = await params;
   const { ref } = await searchParams;
-  const result = await completeOpenBanking(ref || '');
+  const result = await completeOpenBanking(ref || '', { revalidate: false });
 
   return (
     <div className="mx-auto max-w-lg space-y-4 py-10 text-white">

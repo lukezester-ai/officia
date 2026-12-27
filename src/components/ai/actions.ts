@@ -1,38 +1,27 @@
 'use server';
 
-import { db } from '@/lib/db/db';
-import { invoices } from '@/lib/db/schema/invoices';
-import { leaveRequests } from '@/lib/db/schema/leave_requests';
-import { employees } from '@/lib/db/schema/employees';
-import { journalHeaders } from '@/lib/db/schema/journal_entries';
-import { users } from '@/lib/db/schema/users';
-import { eq, desc, and, sql } from 'drizzle-orm';
-import { auth } from '@clerk/nextjs/server';
-
-async function getCurrentUser() {
-  const { userId } = await auth();
-  if (!userId) return null;
-  const [user] = await db.select().from(users).where(eq(users.clerkId, userId)).limit(1);
-  return user;
-}
-
+import { requireTenant } from '@/lib/auth/get-tenant';
+import { requireModule } from '@/lib/billing/entitlements';
 import { runAIAssistant } from '@/lib/ai/assistant';
 
 export async function askAssistant(query: string) {
   try {
-    const user = await getCurrentUser();
-    if (!user) return "Моля, влезте в профила си, за да използвате Асистента.";
+    const trimmed = typeof query === 'string' ? query.trim() : '';
+    if (!trimmed) {
+      return 'Моля, въведете въпрос.';
+    }
 
-    const res = await runAIAssistant(
-      query,
-      user.tenantId || 'default',
-      user.clerkId || 'default',
-      []
-    );
+    await requireModule('ai');
+    const { tenantId, userId } = await requireTenant();
 
+    const res = await runAIAssistant(trimmed, tenantId, userId, []);
     return res.response;
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('AI Error:', error);
-    return `Извинете, възникна грешка при връзката с AI Асистента. (Грешка: ${error.message || "Непозната грешка"})`;
+    const msg = error instanceof Error ? error.message : '';
+    if (msg === 'Not authenticated') {
+      return 'Моля, влезте в профила си, за да използвате Асистента.';
+    }
+    return 'Извинете, възникна грешка при връзката с AI Асистента.';
   }
 }

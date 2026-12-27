@@ -5,21 +5,28 @@ import { bankAccounts } from '@/lib/db/schema/bank_accounts';
 import { bankTransactions } from '@/lib/db/schema/bank_transactions';
 import { and, eq, gte, lte } from 'drizzle-orm';
 import { runMatchEngineForTransaction } from '@/lib/matching/bank-match';
+import { requireTenant } from '@/lib/auth/get-tenant';
+import { isUuid } from '@/lib/utils/ids';
 
 export const bankReconcileTool = tool({
-  description: "Извършва автоматично равнение (reconciliation) на банкови транзакции със счетоводни записи",
+  description: 'Извършва автоматично равнение (reconciliation) на банкови транзакции със счетоводни записи',
   inputSchema: z.object({
-    bankAccountId: z.string().describe("ID на банковата сметка"),
+    bankAccountId: z.string().describe('ID на банковата сметка'),
     dateRange: z.object({
       start: z.string(),
-      end: z.string()
-    }).optional().describe("Период за равнение"),
+      end: z.string(),
+    }).optional().describe('Период за равнение'),
   }),
   execute: async ({ bankAccountId, dateRange }) => {
+    if (!isUuid(bankAccountId)) {
+      return { success: false, message: 'Невалиден идентификатор на банкова сметка.' };
+    }
+    const { tenantId } = await requireTenant();
+
     const [account] = await db
       .select()
       .from(bankAccounts)
-      .where(eq(bankAccounts.id, bankAccountId))
+      .where(and(eq(bankAccounts.id, bankAccountId), eq(bankAccounts.tenantId, tenantId)))
       .limit(1);
 
     if (!account) {
@@ -28,10 +35,18 @@ export const bankReconcileTool = tool({
 
     const filters = [eq(bankTransactions.accountId, bankAccountId), eq(bankTransactions.isReconciled, false)];
     if (dateRange?.start) {
-      filters.push(gte(bankTransactions.date, new Date(dateRange.start)));
+      const start = new Date(dateRange.start);
+      if (Number.isNaN(start.getTime())) {
+        return { success: false, message: 'Невалидна начална дата.' };
+      }
+      filters.push(gte(bankTransactions.date, start));
     }
     if (dateRange?.end) {
-      filters.push(lte(bankTransactions.date, new Date(dateRange.end)));
+      const end = new Date(dateRange.end);
+      if (Number.isNaN(end.getTime())) {
+        return { success: false, message: 'Невалидна крайна дата.' };
+      }
+      filters.push(lte(bankTransactions.date, end));
     }
 
     const pending = await db.select().from(bankTransactions).where(and(...filters));

@@ -145,7 +145,7 @@ export async function startOpenBanking(lang: string, institutionId: string, inst
   }
 }
 
-export async function completeOpenBanking(reference: string) {
+export async function completeOpenBanking(reference: string, options?: { revalidate?: boolean }) {
   try {
     const { tenantId } = await requireTenant();
     const ref = reference.trim();
@@ -184,7 +184,9 @@ export async function completeOpenBanking(reference: string) {
     }
 
     await db.update(bankLinks).set({ status: 'linked' }).where(eq(bankLinks.id, link.id));
-    revalidatePath('/', 'layout');
+    if (options?.revalidate !== false) {
+      revalidatePath('/', 'layout');
+    }
     return { success: true, error: '', count: inserted, accounts: requisition.accounts.length };
   } catch (error: any) {
     return { success: false, error: error.message || 'Движенията не влязоха.', count: 0, accounts: 0 };

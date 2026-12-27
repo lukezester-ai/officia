@@ -6,7 +6,7 @@ import { useParams } from 'next/navigation';
 import { CheckCircle, Clock, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { decidePendingApproval } from './actions';
-import { workItemHref } from '@/lib/work-queue';
+import { workItemHref } from '@/lib/work-queue-links';
 
 type ApprovalRow = {
   id: string;

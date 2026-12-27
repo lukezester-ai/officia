@@ -65,6 +65,14 @@ export async function POST(req: NextRequest) {
         userId: ctx.userId,
         tenantId: ctx.tenantId,
       },
+      subscription_data: {
+        metadata: {
+          plan,
+          billing,
+          userId: ctx.userId,
+          tenantId: ctx.tenantId,
+        },
+      },
     });
 
     if (!session.url) {

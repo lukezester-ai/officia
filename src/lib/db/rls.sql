@@ -36,7 +36,8 @@ CREATE OR REPLACE FUNCTION current_clerk_id() RETURNS text AS $$
 $$ LANGUAGE sql STABLE;
 
 -- Membership is active only when the bound user belongs to the bound tenant
--- and users.is_active is true. Invoker rights: users RLS still applies.
+-- and users.is_active is true. SECURITY DEFINER avoids RLS recursion when
+-- users_tenant_select itself allows active members to view colleagues.
 CREATE OR REPLACE FUNCTION current_membership_active() RETURNS boolean AS $$
   SELECT EXISTS (
     SELECT 1
@@ -45,7 +46,7 @@ CREATE OR REPLACE FUNCTION current_membership_active() RETURNS boolean AS $$
       AND users.tenant_id = current_tenant_id()
       AND COALESCE(users.is_active, true)
   );
-$$ LANGUAGE sql STABLE;
+$$ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp;
 
 -- ---------------------------------------------------------------------------
 -- 2) journal_headers — базови + ролеви политики
@@ -109,7 +110,7 @@ BEGIN
     'account_plan',
     'accounting_rules',
     'activity_logs',
-    'ai_inbox',
+    'ai_inbox_items',
     'approvals',
     'audit_log',
     'bank_accounts',
@@ -136,6 +137,7 @@ BEGIN
     'projects',
     'purchase_invoices',
     'tasks',
+    'tenant_invites',
     'time_entries',
     'vat_journals',
     'webhooks',
@@ -193,26 +195,56 @@ CREATE POLICY tenants_bootstrap_insert ON tenants
     )
   );
 
--- users: Clerk bootstrap by clerk_id, otherwise own active membership row.
+-- users: Clerk bootstrap by clerk_id, active members see colleagues in same tenant,
+-- and mutations cannot switch tenant_id across tenants.
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS users_tenant_scope ON users;
-CREATE POLICY users_tenant_scope ON users
-  FOR ALL
+DROP POLICY IF EXISTS users_tenant_select ON users;
+CREATE POLICY users_tenant_select ON users
+  FOR SELECT
   USING (
     (clerk_id = current_clerk_id() AND current_clerk_id() IS NOT NULL)
+    OR (tenant_id = current_tenant_id() AND current_membership_active())
+  );
+
+DROP POLICY IF EXISTS users_tenant_insert ON users;
+CREATE POLICY users_tenant_insert ON users
+  FOR INSERT
+  WITH CHECK (
+    (
+      clerk_id = current_clerk_id()
+      AND current_clerk_id() IS NOT NULL
+      AND current_tenant_id() IS NULL
+      AND NOT EXISTS (SELECT 1 FROM users u WHERE u.clerk_id = current_clerk_id())
+    )
     OR (
       tenant_id = current_tenant_id()
-      AND id = current_user_id()
-      AND COALESCE(is_active, true)
+      AND current_membership_active()
+      AND current_user_role() = 'owner'
     )
+  );
+
+DROP POLICY IF EXISTS users_tenant_update ON users;
+CREATE POLICY users_tenant_update ON users
+  FOR UPDATE
+  USING (
+    tenant_id = current_tenant_id()
+    AND current_membership_active()
+    AND (id = current_user_id() OR current_user_role() = 'owner')
   )
   WITH CHECK (
-    (clerk_id = current_clerk_id() AND current_clerk_id() IS NOT NULL)
-    OR (
-      tenant_id = current_tenant_id()
-      AND id = current_user_id()
-      AND COALESCE(is_active, true)
-    )
+    tenant_id = current_tenant_id()
+    AND current_membership_active()
+    AND (id = current_user_id() OR current_user_role() = 'owner')
+  );
+
+DROP POLICY IF EXISTS users_tenant_delete ON users;
+CREATE POLICY users_tenant_delete ON users
+  FOR DELETE
+  USING (
+    tenant_id = current_tenant_id()
+    AND current_membership_active()
+    AND current_user_role() = 'owner'
   );
 
 ALTER TABLE nap_integrations ENABLE ROW LEVEL SECURITY;
@@ -221,6 +253,13 @@ CREATE POLICY nap_integrations_tenant_scope ON nap_integrations
   FOR ALL
   USING (organization_id = current_tenant_id() AND current_membership_active())
   WITH CHECK (organization_id = current_tenant_id() AND current_membership_active());
+
+ALTER TABLE memories ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS memories_tenant_scope ON memories;
+CREATE POLICY memories_tenant_scope ON memories
+  FOR ALL
+  USING (client_id = current_tenant_id() AND current_membership_active())
+  WITH CHECK (client_id = current_tenant_id() AND current_membership_active());
 
 ALTER TABLE roles ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS roles_tenant_scope ON roles;
@@ -251,6 +290,20 @@ CREATE POLICY invoice_lines_tenant_scope ON invoice_lines
   FOR ALL
   USING (current_membership_active() AND EXISTS (SELECT 1 FROM invoices i WHERE i.id = invoice_lines.invoice_id AND i.tenant_id = current_tenant_id()))
   WITH CHECK (current_membership_active() AND EXISTS (SELECT 1 FROM invoices i WHERE i.id = invoice_lines.invoice_id AND i.tenant_id = current_tenant_id()));
+
+ALTER TABLE e_invoice_status ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS e_invoice_status_tenant_scope ON e_invoice_status;
+CREATE POLICY e_invoice_status_tenant_scope ON e_invoice_status
+  FOR ALL
+  USING (current_membership_active() AND EXISTS (SELECT 1 FROM invoices i WHERE i.id = e_invoice_status.invoice_id AND i.tenant_id = current_tenant_id()))
+  WITH CHECK (current_membership_active() AND EXISTS (SELECT 1 FROM invoices i WHERE i.id = e_invoice_status.invoice_id AND i.tenant_id = current_tenant_id()));
+
+ALTER TABLE document_extractions ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS document_extractions_tenant_scope ON document_extractions;
+CREATE POLICY document_extractions_tenant_scope ON document_extractions
+  FOR ALL
+  USING (current_membership_active() AND EXISTS (SELECT 1 FROM documents d WHERE d.id = document_extractions.document_id AND d.tenant_id = current_tenant_id()))
+  WITH CHECK (current_membership_active() AND EXISTS (SELECT 1 FROM documents d WHERE d.id = document_extractions.document_id AND d.tenant_id = current_tenant_id()));
 
 ALTER TABLE purchase_invoice_lines ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS purchase_invoice_lines_tenant_scope ON purchase_invoice_lines;
@@ -296,8 +349,7 @@ CREATE POLICY nap_access_log_tenant_scope ON nap_access_log
 
 -- ---------------------------------------------------------------------------
 -- 7) Таблици без tenant колона — НЕ са покрити (по дизайн):
---    waitlist, exchange_rates, e_invoice_status (чака real FK към invoices),
---    permissions, role_permissions (глобални RBAC метаданни), memories.
+--    waitlist, exchange_rates, permissions, role_permissions (глобални метаданни).
 -- ---------------------------------------------------------------------------
 
 -- ---------------------------------------------------------------------------

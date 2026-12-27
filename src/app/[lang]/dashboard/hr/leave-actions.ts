@@ -5,8 +5,9 @@ import { leaveRequests } from '@/lib/db/schema/leave_requests';
 import { employees } from '@/lib/db/schema/employees';
 import { requireTenant } from '@/lib/auth/get-tenant';
 import { requireModule } from '@/lib/billing/entitlements';
-import { eq, desc, and } from 'drizzle-orm';
+import { eq, desc, and, gte, lte } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
+import { isUuid } from '@/lib/utils/ids';
 
 const TYPE_LABELS: Record<string, string> = {
   annual:  'Платен отпуск',
@@ -43,7 +44,10 @@ export async function getLeaveRequests() {
         workStatus:   employees.workStatus,
       })
       .from(leaveRequests)
-      .innerJoin(employees, eq(leaveRequests.employeeId, employees.id))
+      .innerJoin(
+        employees,
+        and(eq(leaveRequests.employeeId, employees.id), eq(employees.tenantId, tenantId)),
+      )
       .where(eq(leaveRequests.tenantId, tenantId))
       .orderBy(desc(leaveRequests.createdAt));
 
@@ -73,6 +77,22 @@ export async function createLeaveRequest(data: {
     await requireModule('hr');
     const { tenantId } = await requireTenant();
 
+    if (!isUuid(data.employeeId)) {
+      return { success: false, error: 'Невалиден служител.' };
+    }
+    if (!data.startDate || !data.endDate || data.endDate < data.startDate) {
+      return { success: false, error: 'Крайната дата трябва да е след началната.' };
+    }
+
+    const [emp] = await db
+      .select({ id: employees.id })
+      .from(employees)
+      .where(and(eq(employees.id, data.employeeId), eq(employees.tenantId, tenantId)))
+      .limit(1);
+    if (!emp) {
+      return { success: false, error: 'Служителят не е намерен.' };
+    }
+
     await db.insert(leaveRequests).values({
       tenantId,
       employeeId: data.employeeId,
@@ -90,18 +110,28 @@ export async function createLeaveRequest(data: {
   }
 }
 
-export async function approveLeaveRequest(id: string, employeeId: string, type: string) {
+export async function approveLeaveRequest(id: string, _employeeId?: string, _type?: string) {
   try {
     await requireModule('hr');
-    await db.update(leaveRequests)
-      .set({ status: 'approved' })
-      .where(eq(leaveRequests.id, id));
+    const { tenantId } = await requireTenant();
+    if (!isUuid(id)) return { success: false, error: 'Невалидна заявка.' };
 
-    // Обновяваме workStatus на служителя
-    const newStatus = WORK_STATUS_MAP[type] ?? 'on_leave';
-    await db.update(employees)
+    const [updated] = await db
+      .update(leaveRequests)
+      .set({ status: 'approved' })
+      .where(and(eq(leaveRequests.id, id), eq(leaveRequests.tenantId, tenantId)))
+      .returning({ employeeId: leaveRequests.employeeId, type: leaveRequests.type });
+
+    if (!updated) {
+      return { success: false, error: 'Заявката не е намерена.' };
+    }
+
+    // Обновяваме workStatus на служителя от потвърдения запис в базата
+    const newStatus = WORK_STATUS_MAP[updated.type] ?? 'on_leave';
+    await db
+      .update(employees)
       .set({ workStatus: newStatus })
-      .where(eq(employees.id, employeeId));
+      .where(and(eq(employees.id, updated.employeeId), eq(employees.tenantId, tenantId)));
 
     revalidatePath('/bg/dashboard/hr');
     return { success: true };
@@ -113,9 +143,18 @@ export async function approveLeaveRequest(id: string, employeeId: string, type: 
 export async function rejectLeaveRequest(id: string) {
   try {
     await requireModule('hr');
-    await db.update(leaveRequests)
+    const { tenantId } = await requireTenant();
+    if (!isUuid(id)) return { success: false, error: 'Невалидна заявка.' };
+
+    const [updated] = await db
+      .update(leaveRequests)
       .set({ status: 'rejected' })
-      .where(eq(leaveRequests.id, id));
+      .where(and(eq(leaveRequests.id, id), eq(leaveRequests.tenantId, tenantId)))
+      .returning({ id: leaveRequests.id });
+
+    if (!updated) {
+      return { success: false, error: 'Заявката не е намерена.' };
+    }
 
     revalidatePath('/bg/dashboard/hr');
     return { success: true };
@@ -176,12 +215,18 @@ export async function getLeaveBalance() {
         and(
           eq(leaveRequests.tenantId, tenantId),
           eq(leaveRequests.status, 'approved'),
+          lte(leaveRequests.startDate, yearEnd),
+          gte(leaveRequests.endDate, yearStart),
         )
       );
 
-    // Изчисляваме дни по служител
     function countDays(start: string, end: string) {
-      return Math.round((new Date(end).getTime() - new Date(start).getTime()) / 86400000) + 1;
+      const clampedStart = start < yearStart ? yearStart : start;
+      const clampedEnd = end > yearEnd ? yearEnd : end;
+      return Math.max(
+        0,
+        Math.round((new Date(clampedEnd).getTime() - new Date(clampedStart).getTime()) / 86400000) + 1,
+      );
     }
 
     const balance = emps.map(emp => {

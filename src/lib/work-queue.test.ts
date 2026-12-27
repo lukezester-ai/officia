@@ -1,4 +1,4 @@
-import { activityLabel, workItemHref } from './work-queue';
+import { activityLabel, workItemHref } from './work-queue-links';
 
 describe('work-queue links', () => {
   it('opens the invoice review tab for an invoice inbox item', () => {

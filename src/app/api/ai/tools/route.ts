@@ -1,14 +1,11 @@
 import { NextResponse } from 'next/server';
-import { auth } from '@clerk/nextjs/server';
+import { requireApiSession } from '@/lib/auth/api-guard';
 import { aiAutomationRegistry } from '@/lib/ai/automation/registry';
 
 export async function GET() {
   try {
-    const { userId } = await auth();
-
-    if (!userId) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
+    const { ctx, response } = await requireApiSession();
+    if (response || !ctx) return response!;
 
     return NextResponse.json(aiAutomationRegistry);
   } catch (error) {

@@ -38,7 +38,7 @@ export class DocumentAnalyzer {
       throw new Error('Анализът на документа не е конфигуриран (ANTHROPIC_API_KEY).');
     }
     const { object } = await generateObject({
-      model: anthropic(process.env.ANTHROPIC_MODEL || 'claude-3-5-sonnet-latest'),
+      model: anthropic(process.env.ANTHROPIC_MODEL || 'claude-haiku-4-5'),
       schema: DocumentAnalysisSchema,
       prompt: `Analyze this Bulgarian legal/business document. Extract parties, contract date, value, and suggested follow-up tasks.
 Document:

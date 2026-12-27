@@ -16,6 +16,9 @@ export async function GET(req: NextRequest) {
 
     const start = new Date(startParam);
     const end = new Date(endParam);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      return Response.json({ error: "Invalid start or end parameter" }, { status: 400 });
+    }
     const report = await ReportEngine.generateCashFlow(tenantId, start, end);
 
     return Response.json(report);

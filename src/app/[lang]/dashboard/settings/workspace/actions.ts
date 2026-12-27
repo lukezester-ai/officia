@@ -5,6 +5,7 @@ import { db } from '@/lib/db/db';
 import { tenants } from '@/lib/db/schema/tenants';
 import { tenantInvites } from '@/lib/db/schema/tenant_invites';
 import { eq } from 'drizzle-orm';
+import { revalidatePath } from 'next/cache';
 import { assertCanInviteUser, getEntitlement, listTenantInvites, listTenantUsers } from '@/lib/billing/entitlements';
 
 export async function getTenantProfile() {
@@ -31,6 +32,7 @@ export async function updateTenantProfile(data: { name: string; bulstat: string;
       })
       .where(eq(tenants.id, tenantId));
 
+    revalidatePath('/', 'layout');
     return { success: true };
   } catch (error: any) {
     return { success: false, error: error.message };

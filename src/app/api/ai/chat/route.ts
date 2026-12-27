@@ -36,24 +36,29 @@ export async function POST(req: NextRequest) {
       return publicClientError(400, 'Too many messages', requestId);
     }
 
-    const coreMessages = body.messages
+    const coreMessages: Array<{ role: 'user' | 'assistant'; content: string }> = body.messages
       .map((m: any) => ({
-        role: m.role as 'user' | 'assistant',
-        content: typeof m.content === 'string'
+        role: m?.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+        content: typeof m?.content === 'string'
           ? m.content
-          : (m.parts?.find((p: any) => p?.type === 'text')?.text ?? ''),
+          : (m?.parts?.find((p: any) => p?.type === 'text')?.text ?? ''),
       }))
-      .filter((m: any) => typeof m.content === 'string' && m.content.trim().length > 0)
-      .map((m: any) => ({
-        ...m,
+      .filter((m: { content: string }) => typeof m.content === 'string' && m.content.trim().length > 0)
+      .map((m: { role: 'user' | 'assistant'; content: string }) => ({
+        role: m.role,
         content: m.content.slice(0, MAX_MESSAGE_CHARS),
       }));
+
+    // Anthropic requires conversations to start with a user message; drop UI welcome greetings
+    while (coreMessages.length > 0 && coreMessages[0].role !== 'user') {
+      coreMessages.shift();
+    }
 
     if (coreMessages.length === 0) {
       return publicClientError(400, 'Empty message', requestId);
     }
 
-    const lastUserMessage = coreMessages.filter((m: any) => m.role === 'user').pop();
+    const lastUserMessage = coreMessages.filter((m) => m.role === 'user').pop();
     const userQuery = lastUserMessage ? lastUserMessage.content : '';
     const relevantLaws = userQuery ? findRelevantTaxLaws(userQuery) : [];
     const baseSystemPrompt = 'Ти си Officia AI — интелигентен офис асистент за български фирми. Отговаряй винаги на български език, ясно и професионално. Помагаш с въпроси за счетоводство, ДДС, ТРЗ, фактури, складово стопанство и бизнес процеси.';

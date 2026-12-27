@@ -15,15 +15,21 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: 'Неоторизиран достъп' }, { status: 401 });
     }
 
-    const { period, type } = await req.json(); // e.g. period: "2026-07", type: "vat"
-    
+    const body = await req.json().catch(() => null);
+    const period = body?.period;
+    const type = body?.type; // e.g. period: "2026-07", type: "vat"
+
     if (type !== 'vat') {
       return NextResponse.json({ success: false, error: 'Поддържа се само VAT' }, { status: 400 });
     }
 
+    if (typeof period !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) {
+      return NextResponse.json({ success: false, error: 'Невалиден период (очаква се ГГГГ-ММ).' }, { status: 400 });
+    }
+
     const [yearStr, monthStr] = period.split('-');
-    const periodYear = parseInt(yearStr);
-    const periodMonth = parseInt(monthStr);
+    const periodYear = parseInt(yearStr, 10);
+    const periodMonth = parseInt(monthStr, 10);
 
     const [tenant] = await db.select().from(tenants).where(eq(tenants.id, tenantId));
     if (!tenant) throw new Error('Фирмата не е намерена');
@@ -67,8 +73,10 @@ export async function POST(req: Request) {
     }
 
     // 5. Записване на успеха в базата (tax_declarations)
-    const startDate = new Date(periodYear, periodMonth - 1, 1).toISOString().split('T')[0];
-    const endDate = new Date(periodYear, periodMonth, 0).toISOString().split('T')[0];
+    const lastDay = new Date(Date.UTC(periodYear, periodMonth, 0)).getUTCDate();
+    const mm = String(periodMonth).padStart(2, '0');
+    const startDate = `${periodYear}-${mm}-01`;
+    const endDate = `${periodYear}-${mm}-${String(lastDay).padStart(2, '0')}`;
 
     // Проверяваме дали вече имаме чернова/запис
     const [existing] = await db.select().from(taxDeclarations).where(
@@ -84,7 +92,7 @@ export async function POST(req: Request) {
         status: 'submitted',
         submittedAt: new Date(),
         receiptNumber: napResponse.napReceiptNumber,
-      }).where(eq(taxDeclarations.id, existing.id));
+      }).where(and(eq(taxDeclarations.id, existing.id), eq(taxDeclarations.tenantId, tenantId)));
     } else {
       await db.insert(taxDeclarations).values({
         tenantId,
@@ -104,8 +112,8 @@ export async function POST(req: Request) {
       message: 'Декларацията е подписана и подадена успешно в НАП!'
     });
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('[Sign and Submit NAP Error]', error);
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'Грешка при подписване и подаване към НАП.' }, { status: 500 });
   }
 }

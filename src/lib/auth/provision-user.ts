@@ -1,7 +1,8 @@
+import crypto from 'node:crypto';
 import { clerkClient } from '@clerk/nextjs/server';
 import { eq } from 'drizzle-orm';
 import { isPlanId, rulesFor, trialEndsFrom } from '@/lib/billing/plan-rules';
-import { db } from '@/lib/db/db';
+import { getServiceDb } from '@/lib/db/db';
 import { tenantInvites, tenants, users } from '@/lib/db/schema';
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -33,7 +34,9 @@ async function syncTenantMetadata(clerkId: string, tenantId: string) {
 }
 
 export async function provisionClerkUser(clerkId: string) {
-  const [existing] = await db
+  const serviceDb = getServiceDb();
+
+  const [existing] = await serviceDb
     .select({ tenantId: users.tenantId })
     .from(users)
     .where(eq(users.clerkId, clerkId))
@@ -53,45 +56,47 @@ export async function provisionClerkUser(clerkId: string) {
 
   const normalizedEmail = email.trim().toLowerCase();
   const name = [clerkUser.firstName, clerkUser.lastName].filter(Boolean).join(' ').trim() || normalizedEmail;
-  const [invite] = await db.select().from(tenantInvites).where(eq(tenantInvites.email, normalizedEmail)).limit(1);
+  const [invite] = await serviceDb
+    .select()
+    .from(tenantInvites)
+    .where(eq(tenantInvites.email, normalizedEmail))
+    .limit(1);
 
   let tenantId: string | null = invite?.tenantId ?? null;
   if (invite && tenantId) {
-    const seats = await db.select({ id: users.id }).from(users).where(eq(users.tenantId, tenantId));
-    const pending = await db.select({ id: tenantInvites.id }).from(tenantInvites).where(eq(tenantInvites.tenantId, tenantId));
+    const seats = await serviceDb.select({ id: users.id }).from(users).where(eq(users.tenantId, tenantId));
+    const pending = await serviceDb.select({ id: tenantInvites.id }).from(tenantInvites).where(eq(tenantInvites.tenantId, tenantId));
     const occupied = seats.length + pending.filter((row) => row.id !== invite.id).length;
-    const [company] = await db.select({ plan: tenants.plan }).from(tenants).where(eq(tenants.id, tenantId)).limit(1);
+    const [company] = await serviceDb.select({ plan: tenants.plan }).from(tenants).where(eq(tenants.id, tenantId)).limit(1);
     const plan = isPlanId(company?.plan) ? company.plan : 'starter';
     const cap = rulesFor(plan).limits.users;
     if (cap != null && occupied >= cap) {
       tenantId = null;
     } else {
-      await db.delete(tenantInvites).where(eq(tenantInvites.id, invite.id));
+      await serviceDb.delete(tenantInvites).where(eq(tenantInvites.id, invite.id));
     }
   }
 
   if (!tenantId) {
-    const [created] = await db.insert(tenants).values({
+    const newTenantId = crypto.randomUUID();
+    await serviceDb.insert(tenants).values({
+      id: newTenantId,
       name: `${name} - фирма`,
       plan: 'starter',
       subscriptionStatus: 'trialing',
       trialEndsAt: trialEndsFrom(new Date()),
-    }).returning({ id: tenants.id });
-    tenantId = created?.id ?? null;
+    });
+    tenantId = newTenantId;
   }
 
-  if (!tenantId) {
-    throw new Error('Фирмата не се създаде след входа с Google.');
-  }
-
-  await db.insert(users).values({
+  await serviceDb.insert(users).values({
     clerkId,
     email,
     name,
     tenantId,
   }).onConflictDoNothing({ target: users.clerkId });
 
-  const [row] = await db
+  const [row] = await serviceDb
     .select({ tenantId: users.tenantId })
     .from(users)
     .where(eq(users.clerkId, clerkId))

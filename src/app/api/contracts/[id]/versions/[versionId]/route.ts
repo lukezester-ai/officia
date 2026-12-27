@@ -8,8 +8,21 @@ import { db } from '@/lib/db/db';
 import { contractVersions } from '@/lib/db/schema/contracts';
 import { parseUuidParam } from '@/lib/utils/ids';
 
+function contentDispositionHeader(filename: string): string {
+  const base = path.basename(filename).replace(/[\r\n"]/g, '') || 'contract';
+  const asciiFallback = base.replace(/[^\x20-\x7E]/g, '_') || 'contract';
+  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(base)}`;
+}
+
 export async function GET(_req: Request, props: { params: Promise<{ id: string; versionId: string }> }) {
-  const { tenantId } = await requireTenant();
+  let tenantId: string;
+  try {
+    ({ tenantId } = await requireTenant());
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : '';
+    return new NextResponse('Unauthorized', { status: message === 'Not authenticated' ? 401 : 403 });
+  }
+
   const params = await props.params;
   const contractId = parseUuidParam(params.id);
   const versionId = parseUuidParam(params.versionId);
@@ -28,7 +41,7 @@ export async function GET(_req: Request, props: { params: Promise<{ id: string; 
     return new NextResponse(new Uint8Array(bytes), {
       headers: {
         'Content-Type': 'application/octet-stream',
-        'Content-Disposition': `attachment; filename="${path.basename(name).replace(/"/g, '')}"`,
+        'Content-Disposition': contentDispositionHeader(name),
       },
     });
   } catch (error) {

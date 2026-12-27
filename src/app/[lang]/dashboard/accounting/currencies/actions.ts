@@ -1,9 +1,11 @@
 "use server";
 
 import { CurrencyService } from "@/lib/accounting/currency-service";
+import { requireTenant } from "@/lib/auth/get-tenant";
 import { revalidatePath } from "next/cache";
 
 export async function syncRates() {
+  await requireTenant();
   const received = await CurrencyService.syncLatestRates();
   revalidatePath("/[lang]/dashboard/accounting/currencies", "page");
   if (received === 0) {
@@ -13,5 +15,6 @@ export async function syncRates() {
 }
 
 export async function getCurrencyHistory(currency: string) {
+  await requireTenant();
   return await CurrencyService.getHistory(currency);
 }

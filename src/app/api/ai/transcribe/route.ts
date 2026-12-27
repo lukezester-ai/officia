@@ -2,28 +2,40 @@
 
 export const runtime = 'nodejs';
 
-import { rejectOversizedRequest, requireApiUser } from '@/lib/api/security';
+import { rejectOversizedRequest } from '@/lib/api/security';
+import { consumeRateLimit } from '@/lib/api/rate-limit';
+import { requireApiSession, publicClientError } from '@/lib/auth/api-guard';
 import { moduleDeniedResponse } from '@/lib/billing/entitlements';
 
+const TRANSCRIBE_LIMIT_PER_MINUTE = 15;
+
 export async function POST(req: NextRequest) {
+  const requestId = crypto.randomUUID();
   try {
-    const { response: authResponse } = await requireApiUser();
-    if (authResponse) return authResponse;
-    const denied = await moduleDeniedResponse('ai');
-    if (denied) return denied;
     const tooLarge = rejectOversizedRequest(req, 25 * 1024 * 1024);
     if (tooLarge) return tooLarge;
-    const apiKey = process.env.OPENAI_API_KEY;
 
+    const { ctx, response: authResponse } = await requireApiSession();
+    if (authResponse || !ctx) return authResponse!;
+
+    const denied = await moduleDeniedResponse('ai');
+    if (denied) return denied;
+
+    const hit = consumeRateLimit(`ai-transcribe:${ctx.tenantId}`, TRANSCRIBE_LIMIT_PER_MINUTE);
+    if (!hit.ok) {
+      return publicClientError(429, 'Твърде много заявки. Опитайте след малко.', requestId);
+    }
+
+    const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) {
-      return Response.json({ error: 'OPENAI_API_KEY is not configured' }, { status: 500 });
+      return publicClientError(503, 'Услугата за транскрибиране не е конфигурирана', requestId);
     }
 
     const incomingForm = await req.formData();
     const file = incomingForm.get('file');
 
     if (!(file instanceof File)) {
-      return Response.json({ error: 'No file provided' }, { status: 400 });
+      return publicClientError(400, 'No file provided', requestId);
     }
 
     const openAiForm = new FormData();
@@ -38,19 +50,19 @@ export async function POST(req: NextRequest) {
         Authorization: `Bearer ${apiKey}`,
       },
       body: openAiForm,
+      signal: AbortSignal.timeout(45_000),
     });
 
     const payload = await response.json().catch(() => ({}));
 
     if (!response.ok) {
-      const message = payload?.error?.message || 'Transcription failed';
-      return Response.json({ error: message }, { status: response.status });
+      console.error('[api/ai/transcribe] upstream error', requestId, response.status, payload?.error?.message);
+      return publicClientError(502, 'Транскрибирането не успя', requestId);
     }
 
     return Response.json({ text: payload.text || '' });
   } catch (error) {
-    console.error('Transcription error:', error);
-    const message = error instanceof Error ? error.message : 'Transcription failed';
-    return Response.json({ error: 'Transcription failed', details: message }, { status: 500 });
+    console.error('[api/ai/transcribe]', requestId, error);
+    return publicClientError(500, 'Транскрибирането не успя', requestId);
   }
 }

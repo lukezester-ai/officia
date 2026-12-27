@@ -22,7 +22,7 @@ export const documentSchema = z.object({
 
 export async function processDocumentImage(base64Image: string, mimeType: string) {
   // Use Claude 3.5 Sonnet for vision tasks
-  const model = anthropic('claude-3-5-sonnet-latest');
+  const model = anthropic(process.env.ANTHROPIC_MODEL || 'claude-haiku-4-5');
 
   // Strip the prefix if present (e.g. data:image/jpeg;base64,)
   const cleanBase64 = base64Image.replace(/^data:image\/\w+;base64,/, '');

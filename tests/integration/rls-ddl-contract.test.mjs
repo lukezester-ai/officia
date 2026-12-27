@@ -1,7 +1,7 @@
 // ============================================================================
 // Static contract: Drizzle schema <-> RLS SQL (rls.sql).
 // Библиотека: node:test. Бърз и без БД — работи и в CI без Postgres.
-// Цел: всяка ALTER/POLICY/child-референция от rls.sql да сочи към РЕАЛНИ
+// Цел: всяка ALTER/POLICY/FOREACH/child-референция от rls.sql да сочи към РЕАЛНИ
 // таблици и колони от src/lib/db/schema/*, включително FK child-типове
 // (integer↔integer, uuid↔uuid, text↔text).
 // Schema се разчита с regex от Drizzle декларациите (без TS компилация).
@@ -19,7 +19,7 @@ function parseSchema() {
   const tables = {};
   for (const f of fs.readdirSync(SCHEMA_DIR).filter(p => p.endsWith('.ts'))) {
     const src = fs.readFileSync(path.join(SCHEMA_DIR, f), 'utf8');
-    const re = /pgTable\(\s*['"]([a-z_]+)['"]\s*,\s*\{([\s\S]*?)\n\}\)/g;
+    const re = /pgTable\(\s*['"]([a-z_]+)['"]\s*,\s*\{([\s\S]*?)\n\s*\}\s*(?:,|\))/g;
     let m;
     while ((m = re.exec(src)) !== null) {
       const name = m[1];
@@ -49,7 +49,17 @@ function parseRls(sql) {
   const rePolicy = /CREATE POLICY\s+[\w]+\s+ON\s+([a-z][a-z_]+)/g;
   while ((m = rePolicy.exec(sql)) !== null) targets.add(m[1]);
 
-  // всяко тable.column — с пресяване на еднобуквените SQL alias (h, p, b, i, n, r, f)
+  // FOREACH t IN ARRAY ARRAY[ '...' ]
+  const reArray = /IN ARRAY ARRAY\[([\s\S]*?)\]/g;
+  while ((m = reArray.exec(sql)) !== null) {
+    const reItem = /'([a-z][a-z_]+)'/g;
+    let im;
+    while ((im = reItem.exec(m[1])) !== null) {
+      targets.add(im[1]);
+    }
+  }
+
+  // всяко table.column — с пресяване на еднобуквените SQL alias (h, p, b, i, n, r, f, d, u)
   const reDot = /([a-z][a-z_]{2,})\.([a-z_]{1,})/g;
   while ((m = reDot.exec(sql)) !== null) {
     if (/(\.(ts|js|sql|mjs))$/i.test(m[0])) continue; // не е референция, а име на файл
@@ -84,6 +94,8 @@ test('child FK типове съвпадат с parent PK (int↔int, uuid↔uui
   const expectFk = [
     ['journal_lines', 'journal_id', 'journal_headers', 'id'],
     ['invoice_lines', 'invoice_id', 'invoices', 'id'],
+    ['e_invoice_status', 'invoice_id', 'invoices', 'id'],
+    ['document_extractions', 'document_id', 'documents', 'id'],
     ['purchase_invoice_lines', 'invoice_id', 'purchase_invoices', 'id'],
     ['payroll_slip_items', 'run_id', 'payroll_runs', 'id'],
     ['depreciation_logs', 'run_id', 'depreciation_runs', 'id'],

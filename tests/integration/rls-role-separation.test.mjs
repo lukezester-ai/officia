@@ -108,6 +108,8 @@ async function provision() {
   stmts.push(`CREATE TABLE journal_headers (id uuid PRIMARY KEY, tenant_id uuid NOT NULL, journal_number text UNIQUE, status text NOT NULL DEFAULT 'draft', posted_by uuid)`);
   stmts.push(`CREATE TABLE invoices (id serial PRIMARY KEY, tenant_id uuid, amount text)`);
   stmts.push(`CREATE TABLE invoice_lines (id serial PRIMARY KEY, invoice_id integer REFERENCES invoices(id), description text)`);
+  stmts.push(`CREATE TABLE e_invoice_status (id uuid PRIMARY KEY, invoice_id integer REFERENCES invoices(id))`);
+  stmts.push(`CREATE TABLE memories (id uuid PRIMARY KEY, client_id uuid REFERENCES tenants(id))`);
   stmts.push(`CREATE TABLE employees (id uuid PRIMARY KEY, tenant_id uuid)`);
   stmts.push(`CREATE TABLE purchase_invoices (id uuid PRIMARY KEY, tenant_id uuid)`);
   stmts.push(`CREATE TABLE purchase_invoice_lines (id uuid PRIMARY KEY, invoice_id uuid REFERENCES purchase_invoices(id))`);
@@ -119,17 +121,17 @@ async function provision() {
   stmts.push(`CREATE TABLE bank_transactions (id uuid PRIMARY KEY, account_id uuid REFERENCES bank_accounts(id))`);
 
   const uuidTenant = [
-    'account_plan', 'accounting_rules', 'activity_logs', 'ai_inbox', 'approvals', 'bank_links',
+    'account_plan', 'accounting_rules', 'activity_logs', 'ai_inbox_items', 'approvals', 'bank_links',
     'audit_log', 'budgets', 'company_divisions', 'contracts', 'contract_versions',
     'contract_parties', 'counterparties', 'deals', 'depreciation_runs', 'documents',
     'expenses', 'fiscal_years', 'fixed_assets', 'inventory_items',
     'inventory_movements', 'leave_requests', 'payment_orders', 'payroll_runs', 'projects',
-    'tasks', 'time_entries', 'vat_journals', 'webhooks', 'work_schedules',
+    'tasks', 'tenant_invites', 'time_entries', 'vat_journals', 'webhooks', 'work_schedules',
   ];
   for (const t of uuidTenant) stmts.push(`CREATE TABLE ${t} (id uuid PRIMARY KEY, tenant_id uuid)`);
 
   const children = {
-    journal_lines: 'journal_id', payroll_slip_items: 'run_id',
+    journal_lines: 'journal_id', payroll_slip_items: 'run_id', document_extractions: 'document_id',
     depreciation_logs: 'run_id', accounting_periods: 'fiscal_year_id',
   };
   for (const [t, fk] of Object.entries(children)) stmts.push(`CREATE TABLE ${t} (id uuid PRIMARY KEY, ${fk} uuid)`);

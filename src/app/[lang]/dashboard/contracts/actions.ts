@@ -90,6 +90,10 @@ export async function addContractFileAction(contractId: string, formData: FormDa
       return { success: false as const, error: 'Номерът на версията е до 20 знака.' };
     }
     const { tenantId } = await requireTenant();
+    const owned = await contractService.getContractById(contractId);
+    if (!owned) {
+      return { success: false as const, error: 'Договорът не е от този акаунт.' };
+    }
     const saved = await saveContractFile(tenantId, contractId, file);
     await contractService.createVersion(contractId, {
       versionNumber,

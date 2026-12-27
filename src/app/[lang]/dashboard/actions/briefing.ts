@@ -42,7 +42,7 @@ export async function generateMorningBriefing() {
 Не бъди скучен. Не споменавай нули (ако нещо е 0, просто не го споменавай).`;
 
     const result = await generateText({
-      model: anthropic('claude-3-5-sonnet-latest'),
+      model: anthropic(process.env.ANTHROPIC_MODEL || 'claude-haiku-4-5'),
       prompt: prompt,
     });
 

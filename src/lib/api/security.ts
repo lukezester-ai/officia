@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { auth } from '@clerk/nextjs/server';
 import { NextResponse } from 'next/server';
 
@@ -10,8 +11,13 @@ export async function requireApiUser() {
 }
 
 export function requireBearerSecret(req: Request, secret: string | undefined) {
-  if (!secret) return NextResponse.json({ error: 'Услугата не е конфигурирана' }, { status: 503 });
-  if (req.headers.get('authorization') !== `Bearer ${secret}`) {
+  const expected = secret?.trim();
+  if (!expected) return NextResponse.json({ error: 'Услугата не е конфигурирана' }, { status: 503 });
+  const provided = req.headers.get('authorization') ?? '';
+  const target = `Bearer ${expected}`;
+  const a = Buffer.from(provided);
+  const b = Buffer.from(target);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
     return NextResponse.json({ error: 'Неоторизиран достъп' }, { status: 401 });
   }
   return null;

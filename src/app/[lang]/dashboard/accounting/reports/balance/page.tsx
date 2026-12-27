@@ -37,7 +37,7 @@ export default async function BalanceReport({ params }: { params: Promise<{ lang
     const res: [string, number][] = [];
     Object.values(grouped || {}).forEach((arr: any) => {
       (arr || []).forEach((acc: any) => {
-        res.push([acc.accountCode || 'Unknown', Math.abs(Number(acc.balance) || 0)]);
+        res.push([acc.accountCode || 'Unknown', Number(acc.balance) || 0]);
       });
     });
     return res;

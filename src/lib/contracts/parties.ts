@@ -1,7 +1,8 @@
 import { db } from '@/lib/db/db';
-import { contractParties } from '@/lib/db/schema/contracts';
+import { contractParties, contracts } from '@/lib/db/schema/contracts';
 import { eq, and } from 'drizzle-orm';
-import { getCurrentTenant } from '@/lib/tenant';
+import { requireTenant } from '@/lib/auth/get-tenant';
+import { isUuid } from '@/lib/utils/ids';
 
 export interface AddPartyInput {
   partyName: string;
@@ -10,8 +11,20 @@ export interface AddPartyInput {
 }
 
 export async function addParty(contractId: string, input: AddPartyInput) {
-  const tenantId = await getCurrentTenant();
-  
+  if (!isUuid(contractId)) {
+    throw new Error('Договорът не е от този акаунт.');
+  }
+  const { tenantId } = await requireTenant();
+
+  const [owned] = await db
+    .select({ id: contracts.id })
+    .from(contracts)
+    .where(and(eq(contracts.id, contractId), eq(contracts.tenantId, tenantId)))
+    .limit(1);
+  if (!owned) {
+    throw new Error('Договорът не е от този акаунт.');
+  }
+
   const [newParty] = await db.insert(contractParties)
     .values({
       tenantId,
@@ -26,12 +39,13 @@ export async function addParty(contractId: string, input: AddPartyInput) {
 }
 
 export async function removeParty(partyId: string) {
-  const tenantId = await getCurrentTenant();
-  
+  if (!isUuid(partyId)) return undefined;
+  const { tenantId } = await requireTenant();
+
   const [deletedParty] = await db.delete(contractParties)
     .where(and(
       eq(contractParties.id, partyId),
-      eq(contractParties.tenantId, tenantId)
+      eq(contractParties.tenantId, tenantId),
     ))
     .returning();
 
@@ -39,12 +53,13 @@ export async function removeParty(partyId: string) {
 }
 
 export async function getPartiesForContract(contractId: string) {
-  const tenantId = await getCurrentTenant();
-  
+  if (!isUuid(contractId)) return [];
+  const { tenantId } = await requireTenant();
+
   return db.select()
     .from(contractParties)
     .where(and(
       eq(contractParties.contractId, contractId),
-      eq(contractParties.tenantId, tenantId)
+      eq(contractParties.tenantId, tenantId),
     ));
 }

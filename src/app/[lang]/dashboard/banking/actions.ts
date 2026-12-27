@@ -122,13 +122,16 @@ export async function acceptMatch(id: string) {
   try {
     const { tenantId, userId } = await tenantActor();
     await assertOwnedTransaction(id, tenantId);
+    const closed = await autoCloseMatchedDocument(id);
+    if (!closed.success) {
+      return { success: false, error: closed.error || 'Равнението не успя' };
+    }
     await db.update(bankTransactions).set({
       matchStatus: 'confirmed',
       isReconciled: true,
-      reviewRequired: false
+      reviewRequired: false,
     }).where(eq(bankTransactions.id, id));
 
-    await autoCloseMatchedDocument(id);
     await recordWork({ tenantId, userId, action: 'bank_match_accepted', entityType: 'transaction', entityId: id });
 
     revalidatePath('/', 'layout');
@@ -161,14 +164,39 @@ export async function manualMatch(txId: string, documentId: string, documentType
   try {
     const { tenantId } = await requireTenant();
     await assertOwnedTransaction(txId, tenantId);
+
+    if (documentType === 'invoice') {
+      const [inv] = await db
+        .select({ id: invoices.id })
+        .from(invoices)
+        .where(and(eq(invoices.id, documentId), eq(invoices.tenantId, tenantId)))
+        .limit(1);
+      if (!inv) return { success: false, error: 'Фактурата не е намерена.' };
+    } else {
+      const [exp] = await db
+        .select({ id: expenses.id })
+        .from(expenses)
+        .where(and(eq(expenses.id, documentId), eq(expenses.tenantId, tenantId)))
+        .limit(1);
+      if (!exp) return { success: false, error: 'Разходът не е намерен.' };
+    }
+
+    await db.update(bankTransactions).set({
+      matchedInvoiceId: documentType === 'invoice' ? documentId : null,
+      matchedExpenseId: documentType === 'expense' ? documentId : null,
+    }).where(eq(bankTransactions.id, txId));
+
+    const closed = await autoCloseMatchedDocument(txId);
+    if (!closed.success) {
+      return { success: false, error: closed.error || 'Равнението не успя' };
+    }
+
     await db.update(bankTransactions).set({
       matchStatus: 'confirmed',
       isReconciled: true,
       reviewRequired: false,
-      matchedInvoiceId: documentType === 'invoice' ? documentId : null,
-      matchedExpenseId: documentType === 'expense' ? documentId : null,
     }).where(eq(bankTransactions.id, txId));
-    await autoCloseMatchedDocument(txId);
+
     revalidatePath('/', 'layout');
     return { success: true };
   } catch (error: any) {

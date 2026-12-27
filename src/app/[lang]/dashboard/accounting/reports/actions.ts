@@ -22,10 +22,10 @@ export async function getReportsData(year: number) {
       const total = Number(row.total) || 0;
       const slot = monthlyData[month - 1];
       if (row.type === 'revenue') {
-        slot.Приходи = Math.abs(total);
+        slot.Приходи = total;
         revenueTotal += total;
       } else if (row.type === 'expense') {
-        slot.Разходи = Math.abs(total);
+        slot.Разходи = total;
         expenseTotal += total;
       }
     }

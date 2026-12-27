@@ -57,8 +57,8 @@ export default function ReportsPage() {
     a.click();
   };
 
-  const ytdRev    = Math.abs(Number(data?.ytdPnL?.revenue?.total || 0));
-  const ytdExp    = Math.abs(Number(data?.ytdPnL?.expenses?.total || 0));
+  const ytdRev    = Number(data?.ytdPnL?.revenue?.total || 0);
+  const ytdExp    = Number(data?.ytdPnL?.expenses?.total || 0);
   const netProfit = ytdRev - ytdExp;
   const margin    = ytdRev > 0 ? ((netProfit / ytdRev) * 100).toFixed(1) : '0.0';
 

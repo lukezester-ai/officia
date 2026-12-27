@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { mkdir, readFile, writeFile } from 'fs/promises';
 import path from 'path';
+import { isUuid } from '@/lib/utils/ids';
 
 export const CONTRACT_FILES_ROOT = path.join(process.cwd(), 'data', 'contract-files');
 
@@ -22,6 +23,9 @@ export function resolveContractFile(relative: string) {
 }
 
 export async function saveContractFile(tenantId: string, contractId: string, file: File) {
+  if (!isUuid(tenantId) || !isUuid(contractId)) {
+    throw new Error('Договорът не е от този акаунт.');
+  }
   const ext = contractFileExtension(file.name);
   if (!ext) throw new Error('Файлът е PDF, Word, текст или снимка.');
   if (file.size <= 0 || file.size > 5 * 1024 * 1024) throw new Error('Файлът е до 5 MB.');

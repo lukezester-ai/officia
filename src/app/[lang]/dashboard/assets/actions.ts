@@ -2,12 +2,18 @@
 
 import { db } from '@/lib/db/db';
 import { fixedAssets } from '@/lib/db/schema/fixed_assets';
-import { desc } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
+import { requireTenant } from '@/lib/auth/get-tenant';
 
 export async function getAssetsData() {
   try {
-    const assets = await db.select().from(fixedAssets).orderBy(desc(fixedAssets.acquisitionDate));
-    
+    const { tenantId } = await requireTenant();
+    const assets = await db
+      .select()
+      .from(fixedAssets)
+      .where(eq(fixedAssets.tenantId, tenantId))
+      .orderBy(desc(fixedAssets.acquisitionDate));
+
     // AI Warnings Logic
     const problems = [];
     for (const a of assets) {
@@ -16,12 +22,12 @@ export async function getAssetsData() {
       }
     }
 
-    return { 
-      success: true, 
+    return {
+      success: true,
       data: {
         assets,
-        problems
-      }
+        problems,
+      },
     };
   } catch (error: any) {
     return { success: false, error: error.message };

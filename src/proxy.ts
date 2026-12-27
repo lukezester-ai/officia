@@ -21,6 +21,8 @@ const isPublicApi = createRouteMatcher([
   '/api/health',
   '/api/cron(.*)',
   '/api/ai/webhook',
+  '/api/ai/clean',
+  '/api/invoices/(.*)/checkout',
 ]);
 
 export default clerkMiddleware(async (auth, req) => {

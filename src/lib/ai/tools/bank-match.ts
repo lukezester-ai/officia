@@ -98,7 +98,7 @@ export const buildBankMatchTool = (tenantId: string) => tool({
             
           await db.update(invoices)
             .set({ status: 'paid' })
-            .where(eq(invoices.id, bestMatch.id));
+            .where(and(eq(invoices.id, bestMatch.id), eq(invoices.tenantId, tenantId)));
             
           matchCount++;
           matchedDetails.push(`Фактура №${bestMatch.invoiceNumber} (${bestMatch.totalAmount} лв.) беше платена чрез превод от ${tx.counterpartyName || 'Неизвестен'}`);

@@ -82,15 +82,10 @@ export async function syncStockFromPurchaseInvoice(purchaseInvoiceId: string, te
             name: line.description.trim(),
             unitOfMeasure: 'бр',
             costingMethod: 'weighted_average',
-            quantity: qty.toFixed(3),
+            quantity: '0.000',
             itemType: 'goods',
           }).returning();
           item = newItem;
-        } else {
-          // Актуализираме количеството (sklad_items.quantity += X)
-          await tx.update(inventoryItems).set({
-            quantity: sql`COALESCE(${inventoryItems.quantity}, 0) + ${qty}`,
-          }).where(eq(inventoryItems.id, item.id));
         }
 
         if (!item) continue;
@@ -104,6 +99,10 @@ export async function syncStockFromPurchaseInvoice(purchaseInvoiceId: string, te
         );
 
         if (!existingMovement) {
+          await tx.update(inventoryItems).set({
+            quantity: sql`COALESCE(${inventoryItems.quantity}, 0) + ${qty}`,
+          }).where(and(eq(inventoryItems.id, item.id), eq(inventoryItems.tenantId, tenantId)));
+
           const unitPrice = parseFloat(line.unitPrice || '0') || 0;
           const total = parseFloat(line.lineNet || '0') || (qty * unitPrice);
 
@@ -161,7 +160,12 @@ export async function syncStockFromSalesInvoice(invoiceId: string, tenantId: str
 
         let item: any = null;
         if ((line as any).skladItemId) {
-          [item] = await tx.select().from(inventoryItems).where(eq(inventoryItems.id, (line as any).skladItemId));
+          [item] = await tx.select().from(inventoryItems).where(
+            and(
+              eq(inventoryItems.id, (line as any).skladItemId),
+              eq(inventoryItems.tenantId, tenantId)
+            )
+          );
         } else {
           [item] = await tx.select().from(inventoryItems).where(
             and(
@@ -188,7 +192,7 @@ export async function syncStockFromSalesInvoice(invoiceId: string, tenantId: str
           // Дебитен/Кредитен decrement на количеството (sklad_items.quantity -= X)
           await tx.update(inventoryItems).set({
             quantity: sql`GREATEST(0, COALESCE(${inventoryItems.quantity}, 0) - ${qty})`,
-          }).where(eq(inventoryItems.id, item.id));
+          }).where(and(eq(inventoryItems.id, item.id), eq(inventoryItems.tenantId, tenantId)));
 
           await tx.insert(inventoryMovements).values({
             tenantId,

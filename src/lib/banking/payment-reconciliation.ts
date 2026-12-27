@@ -1,7 +1,8 @@
 import { db } from '@/lib/db/db';
+import { bankAccounts } from '@/lib/db/schema/bank_accounts';
 import { bankTransactions } from '@/lib/db/schema/bank_transactions';
 import { invoices } from '@/lib/db/schema/invoices';
-import { eq, and, isNull } from 'drizzle-orm';
+import { eq, and } from 'drizzle-orm';
 
 export interface ReconciliationMatchResult {
   transactionId: string;
@@ -22,7 +23,13 @@ export async function reconcileBankTransaction(
   transactionId: string,
   tenantId: string
 ): Promise<ReconciliationMatchResult> {
-  const [txRecord] = await db.select().from(bankTransactions).where(eq(bankTransactions.id, transactionId));
+  const [owned] = await db
+    .select({ tx: bankTransactions })
+    .from(bankTransactions)
+    .innerJoin(bankAccounts, eq(bankTransactions.accountId, bankAccounts.id))
+    .where(and(eq(bankTransactions.id, transactionId), eq(bankAccounts.tenantId, tenantId)))
+    .limit(1);
+  const txRecord = owned?.tx;
   if (!txRecord || txRecord.isReconciled) {
     return { transactionId, confidenceScore: 0, status: 'no_match', reasons: ['Транзакцията не е намерена или вече е равнена'] };
   }
@@ -101,7 +108,7 @@ export async function reconcileBankTransaction(
       await tx.update(invoices).set({
         status: 'paid',
         updatedAt: now,
-      }).where(eq(invoices.id, bestMatch.id));
+      }).where(and(eq(invoices.id, bestMatch.id), eq(invoices.tenantId, tenantId)));
 
       // Маркираме банковата транзакция като равнена и свързана
       await tx.update(bankTransactions).set({

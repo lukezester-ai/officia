@@ -14,6 +14,9 @@ export async function GET(req: NextRequest) {
     }
 
     const periodEnd = new Date(periodEndParam);
+    if (Number.isNaN(periodEnd.getTime())) {
+      return Response.json({ error: "Invalid periodEnd parameter" }, { status: 400 });
+    }
     const report = await ReportEngine.generateBalanceSheet(tenantId, periodEnd);
 
     return Response.json(report);

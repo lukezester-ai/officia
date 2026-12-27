@@ -2,7 +2,7 @@ import { db } from '@/lib/db/db';
 import { tasks } from '@/lib/db/schema/tasks';
 import { documents } from '@/lib/db/schema/documents';
 import { DocumentAnalyzer } from '@/ai/document-analyzer';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 
 export class TaskGenerator {
   /**
@@ -12,14 +12,14 @@ export class TaskGenerator {
     // 1. Извикваме AI Анализатора
     const analysis = await DocumentAnalyzer.analyzeText(rawText);
 
-    // 2. Обновяваме метаданните на документа
+    // 2. Обновяваме метаданните на документа (изолирано по tenantId)
     await db.update(documents)
-      .set({ 
-        status: 'analyzed', 
+      .set({
+        status: 'analyzed',
         metadata: analysis.metadata,
-        contentExtracted: rawText 
+        contentExtracted: rawText,
       })
-      .where(eq(documents.id, documentId));
+      .where(and(eq(documents.id, documentId), eq(documents.tenantId, tenantId)));
 
     // 3. Създаваме задачи (tasks), които очакват одобрение (suggested)
     if (analysis.suggestedTasks.length > 0) {
@@ -30,7 +30,7 @@ export class TaskGenerator {
         description: t.description,
         dueDate: t.dueDate || null,
         priority: t.priority,
-        status: 'suggested'
+        status: 'suggested',
       }));
 
       await db.insert(tasks).values(tasksToInsert);

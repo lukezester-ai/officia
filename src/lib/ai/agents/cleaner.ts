@@ -22,7 +22,7 @@ export async function runSystemCleanup() {
   };
 
   // Използваме AI само за да генерира човешки четим и професионален одиторски доклад
-  const model = anthropic('claude-3-5-sonnet-latest');
+  const model = anthropic(process.env.ANTHROPIC_MODEL || 'claude-haiku-4-5');
 
   const { text: auditReport } = await generateText({
     model,

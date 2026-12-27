@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { getInboxItems, resolveInboxItem } from "./actions";
 import { Loader2, AlertTriangle, CheckCircle, Clock, ArrowRight } from "lucide-react";
-import { workItemHref } from "@/lib/work-queue";
+import { workItemHref } from "@/lib/work-queue-links";
 
 type InboxItem = {
   id: string;

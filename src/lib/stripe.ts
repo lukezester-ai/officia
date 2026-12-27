@@ -39,6 +39,9 @@ export const getStripeSessionUrl = async (invoiceId: string, amount: number, cur
       enabled: true,
       invoice_data: {
         description: `Фактура № ${invoiceNumber || invoiceId} от Officia ERP`,
+        metadata: {
+          invoiceId,
+        },
       }
     },
     success_url: `${origin}/bg/public/invoice/${invoiceId}?success=true`,

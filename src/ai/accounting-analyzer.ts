@@ -42,7 +42,7 @@ export class AccountingAnalyzer {
       throw new Error('Анализът на фактурата не е конфигуриран (ANTHROPIC_API_KEY).');
     }
     const { object } = await generateObject({
-      model: anthropic(process.env.ANTHROPIC_MODEL || 'claude-3-5-sonnet-latest'),
+      model: anthropic(process.env.ANTHROPIC_MODEL || 'claude-haiku-4-5'),
       schema: AccountingSchema,
       prompt: `Extract invoice fields from this Bulgarian invoice text as JSON.
 Invoice text:
