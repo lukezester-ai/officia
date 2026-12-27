@@ -1,10 +1,12 @@
 import {
+  daysBetweenYmd,
   splitVatBalance,
+  toIsoYmd,
   utcVatPeriodBounds,
   vatFilingDeadline,
 } from './read-only-helpers';
 
-describe('read-only VAT tool helpers', () => {
+describe('read-only AI tool helpers', () => {
   it('computes UTC month bounds accurately including leap years', () => {
     expect(utcVatPeriodBounds(2024, 2)).toEqual({ start: '2024-02-01', end: '2024-02-29' });
     expect(utcVatPeriodBounds(2026, 2)).toEqual({ start: '2026-02-01', end: '2026-02-28' });
@@ -32,5 +34,13 @@ describe('read-only VAT tool helpers', () => {
       vatPayable: 0,
       vatRefundable: 0,
     });
+  });
+
+  it('formats dates and computes contract expiry day deltas cleanly', () => {
+    expect(toIsoYmd(new Date('2026-12-27T18:00:00Z'))).toBe('2026-12-27');
+    expect(toIsoYmd('2027-01-15T00:00:00.000Z')).toBe('2027-01-15');
+    expect(toIsoYmd(null)).toBeNull();
+    expect(daysBetweenYmd('2026-12-27', '2027-01-06')).toBe(10);
+    expect(daysBetweenYmd('2026-12-27', '2026-12-20')).toBe(-7);
   });
 });

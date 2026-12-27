@@ -1,17 +1,24 @@
 import { tool } from 'ai';
 import { z } from 'zod';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { db } from '@/lib/db/db';
 import { invoices } from '@/lib/db/schema/invoices';
 import { inventoryItems, inventoryMovements } from '@/lib/db/schema/inventory';
 import { vatJournals } from '@/lib/db/schema/vat_journals';
 import { taxDeclarations } from '@/lib/db/schema/tax_declarations';
+import { bankAccounts } from '@/lib/db/schema/bank_accounts';
+import { bankTransactions } from '@/lib/db/schema/bank_transactions';
+import { counterparties } from '@/lib/db/schema/counterparties';
+import { contracts, contractParties } from '@/lib/db/schema/contracts';
 import { getInvoiceEffectiveAmount } from '@/lib/utils/invoice-amount';
 import { fetchVatPeriodDocuments, vatLineAmounts } from '@/lib/tax/vat-period';
 import {
   currentSofiaYearMonth,
+  daysBetweenYmd,
   round2,
   splitVatBalance,
+  todaySofiaYmd,
+  toIsoYmd,
   utcVatPeriodBounds,
   vatFilingDeadline,
 } from './read-only-helpers';
@@ -31,7 +38,7 @@ export const buildReadOnlyTools = (tenantId: string) => ({
         eq(invoices.tenantId, tenantId),
         inArray(invoices.status, ['issued', 'sent', 'overdue']),
       ));
-      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Sofia' }).format(new Date());
+      const today = todaySofiaYmd();
       const list = rows
         .map((row) => ({
           number: row.invoiceNumber,
@@ -200,7 +207,7 @@ export const buildReadOnlyTools = (tenantId: string) => ({
           status: r.status ?? 'draft',
           totalAmount: round2(Number(r.totalAmount ?? 0)),
           receiptNumber: r.receiptNumber ?? null,
-          submittedAt: r.submittedAt ? new Date(r.submittedAt).toISOString().slice(0, 10) : null,
+          submittedAt: toIsoYmd(r.submittedAt),
         }));
 
       return {
@@ -208,6 +215,236 @@ export const buildReadOnlyTools = (tenantId: string) => ({
         count: filtered.length,
         declarations: filtered.slice(0, MAX_DECLARATIONS),
         truncated: filtered.length > MAX_DECLARATIONS,
+      };
+    },
+  }),
+
+  getBankActivity: tool({
+    description: 'Банкови сметки, салда и банкови движения (входящи, изходящи, несъпоставени/за преглед) на фирмата.',
+    inputSchema: z.object({
+      onlyUnreconciled: z.boolean().optional().describe('Само несъпоставените (неравнени) движения'),
+      direction: z.enum(['all', 'in', 'out']).optional().describe('Посока: in (постъпления), out (плащания) или all'),
+      days: z.number().int().min(1).max(365).optional().describe('Филтър за последните N дни'),
+      search: z.string().optional().describe('Търсене по контрагент или основание за плащане'),
+    }),
+    execute: async ({ onlyUnreconciled, direction, days, search }) => {
+      const accounts = await db
+        .select()
+        .from(bankAccounts)
+        .where(eq(bankAccounts.tenantId, tenantId))
+        .orderBy(desc(bankAccounts.createdAt));
+
+      if (accounts.length === 0) {
+        return {
+          currency: 'EUR' as const,
+          accountsCount: 0,
+          accounts: [],
+          totalBalance: 0,
+          unreconciledCount: 0,
+          inflowTotal: 0,
+          outflowTotal: 0,
+          count: 0,
+          transactions: [],
+          truncated: false,
+        };
+      }
+
+      const accountIds = accounts.map((a) => a.id);
+      const accountById = new Map(accounts.map((a) => [a.id, a]));
+      const txRows = await db
+        .select()
+        .from(bankTransactions)
+        .where(inArray(bankTransactions.accountId, accountIds))
+        .orderBy(desc(bankTransactions.date), desc(bankTransactions.createdAt));
+
+      const cutoffMs = days ? Date.now() - days * 86_400_000 : null;
+      const term = search?.trim().toLowerCase();
+      const dir = direction ?? 'all';
+
+      const filtered = txRows.filter((tx) => {
+        if (onlyUnreconciled && tx.isReconciled) return false;
+        const amt = Number(tx.amount || 0);
+        if (dir === 'in' && amt <= 0) return false;
+        if (dir === 'out' && amt >= 0) return false;
+        if (cutoffMs !== null) {
+          const dt = tx.date ? new Date(tx.date).getTime() : NaN;
+          if (!Number.isNaN(dt) && dt < cutoffMs) return false;
+        }
+        if (term) {
+          const hay = `${tx.counterpartyName ?? ''} ${tx.description ?? ''} ${tx.counterpartyIban ?? ''}`.toLowerCase();
+          if (!hay.includes(term)) return false;
+        }
+        return true;
+      });
+
+      const inflowTotal = round2(
+        filtered.reduce((sum, tx) => {
+          const amt = Number(tx.amount || 0);
+          return amt > 0 ? sum + amt : sum;
+        }, 0),
+      );
+      const outflowTotal = round2(
+        filtered.reduce((sum, tx) => {
+          const amt = Number(tx.amount || 0);
+          return amt < 0 ? sum + Math.abs(amt) : sum;
+        }, 0),
+      );
+
+      return {
+        currency: 'EUR' as const,
+        accountsCount: accounts.length,
+        accounts: accounts.map((a) => ({
+          bank: a.institutionName ?? 'Банкова сметка',
+          iban: a.iban ?? null,
+          balance: round2(Number(a.balance || 0)),
+          currency: a.currency ?? 'EUR',
+        })),
+        totalBalance: round2(accounts.reduce((sum, a) => sum + (Number(a.balance || 0) || 0), 0)),
+        unreconciledCount: filtered.filter((tx) => !tx.isReconciled).length,
+        inflowTotal,
+        outflowTotal,
+        count: filtered.length,
+        transactions: filtered.slice(0, MAX_ROWS).map((tx) => ({
+          date: toIsoYmd(tx.date),
+          amount: round2(Number(tx.amount || 0)),
+          currency: tx.currency ?? accountById.get(tx.accountId)?.currency ?? 'EUR',
+          bank: accountById.get(tx.accountId)?.institutionName ?? null,
+          counterparty: tx.counterpartyName ?? null,
+          description: tx.description ?? null,
+          reconciled: Boolean(tx.isReconciled),
+          matchStatus: tx.matchStatus ?? 'unmatched',
+          reviewRequired: Boolean(tx.reviewRequired),
+        })),
+        truncated: filtered.length > MAX_ROWS,
+      };
+    },
+  }),
+
+  getCounterparties: tool({
+    description: 'Списък и търсене на контрагенти (клиенти и доставчици) на фирмата с ЕИК, ДДС номер и контакти.',
+    inputSchema: z.object({
+      type: z.enum(['all', 'client', 'supplier', 'both']).optional().describe('Филтър по тип: client, supplier, both или all'),
+      search: z.string().optional().describe('Търсене по име, ЕИК, ДДС номер, град или имейл'),
+      includeInactive: z.boolean().optional().describe('Дали да включи и неактивните контрагенти (по подразбиране false)'),
+    }),
+    execute: async ({ type, search, includeInactive }) => {
+      const rows = await db
+        .select()
+        .from(counterparties)
+        .where(eq(counterparties.tenantId, tenantId))
+        .orderBy(asc(counterparties.name));
+
+      const term = search?.trim().toLowerCase();
+      const targetType = type ?? 'all';
+
+      const filtered = rows.filter((cp) => {
+        if (!includeInactive && !cp.isActive) return false;
+        if (targetType !== 'all' && cp.type !== targetType) return false;
+        if (term) {
+          const hay = `${cp.name} ${cp.eik ?? ''} ${cp.vatNumber ?? ''} ${cp.city ?? ''} ${cp.email ?? ''}`.toLowerCase();
+          if (!hay.includes(term)) return false;
+        }
+        return true;
+      });
+
+      return {
+        count: filtered.length,
+        counterparties: filtered.slice(0, MAX_ROWS).map((cp) => ({
+          name: cp.name,
+          type: cp.type,
+          eik: cp.eik ?? null,
+          vatNumber: cp.vatNumber ?? null,
+          city: cp.city ?? null,
+          email: cp.email ?? null,
+          phone: cp.phone ?? null,
+          contactPerson: cp.contactPerson ?? null,
+          isActive: cp.isActive,
+        })),
+        truncated: filtered.length > MAX_ROWS,
+      };
+    },
+  }),
+
+  getContracts: tool({
+    description: 'Договори на фирмата със статус, страни/контрагент, дати и изтичащи скоро договори.',
+    inputSchema: z.object({
+      status: z.enum(['all', 'draft', 'active', 'expired', 'terminated']).optional().describe('Филтър по статус'),
+      expiringWithinDays: z.number().int().min(1).max(365).optional().describe('Само активни договори, които изтичат в близките N дни'),
+      search: z.string().optional().describe('Търсене по заглавие, описание или име на контрагент/страна'),
+    }),
+    execute: async ({ status, expiringWithinDays, search }) => {
+      const [contractRows, partyRows, cpRows] = await Promise.all([
+        db
+          .select()
+          .from(contracts)
+          .where(eq(contracts.tenantId, tenantId))
+          .orderBy(desc(contracts.updatedAt)),
+        db
+          .select()
+          .from(contractParties)
+          .where(eq(contractParties.tenantId, tenantId)),
+        db
+          .select({ id: counterparties.id, name: counterparties.name })
+          .from(counterparties)
+          .where(eq(counterparties.tenantId, tenantId)),
+      ]);
+
+      const cpNameById = new Map(cpRows.map((c) => [c.id, c.name]));
+      const partiesByContract = new Map<string, string[]>();
+      for (const p of partyRows) {
+        const list = partiesByContract.get(p.contractId) ?? [];
+        list.push(p.partyName);
+        partiesByContract.set(p.contractId, list);
+      }
+
+      const today = todaySofiaYmd();
+      const targetStatus = status ?? 'all';
+      const term = search?.trim().toLowerCase();
+
+      const enriched = contractRows.map((c) => {
+        const startDate = toIsoYmd(c.startDate);
+        const endDate = toIsoYmd(c.endDate);
+        const daysUntilExpiry = endDate ? daysBetweenYmd(today, endDate) : null;
+        const counterparty = c.counterpartyId ? cpNameById.get(c.counterpartyId) ?? null : null;
+        const parties = partiesByContract.get(c.id) ?? [];
+        return {
+          title: c.title,
+          status: c.status,
+          counterparty,
+          parties,
+          startDate,
+          endDate,
+          daysUntilExpiry,
+          description: c.description ? c.description.slice(0, 200) : null,
+        };
+      });
+
+      const filtered = enriched.filter((c) => {
+        if (targetStatus !== 'all' && c.status !== targetStatus) return false;
+        if (expiringWithinDays !== undefined) {
+          if (c.status !== 'active') return false;
+          if (c.daysUntilExpiry === null || c.daysUntilExpiry < 0 || c.daysUntilExpiry > expiringWithinDays) {
+            return false;
+          }
+        }
+        if (term) {
+          const hay = `${c.title} ${c.description ?? ''} ${c.counterparty ?? ''} ${c.parties.join(' ')}`.toLowerCase();
+          if (!hay.includes(term)) return false;
+        }
+        return true;
+      });
+
+      const expiringSoonCount = enriched.filter(
+        (c) => c.status === 'active' && c.daysUntilExpiry !== null && c.daysUntilExpiry >= 0 && c.daysUntilExpiry <= 30,
+      ).length;
+
+      return {
+        count: filtered.length,
+        activeCount: enriched.filter((c) => c.status === 'active').length,
+        draftCount: enriched.filter((c) => c.status === 'draft').length,
+        expiringWithin30DaysCount: expiringSoonCount,
+        contracts: filtered.slice(0, MAX_ROWS),
+        truncated: filtered.length > MAX_ROWS,
       };
     },
   }),

@@ -2,6 +2,10 @@ export function round2(value: number): number {
   return Math.round((Number.isFinite(value) ? value : 0) * 100) / 100;
 }
 
+export function todaySofiaYmd(now = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Sofia' }).format(now);
+}
+
 export function currentSofiaYearMonth(now = new Date()): { year: number; month: number } {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Europe/Sofia',
@@ -36,4 +40,23 @@ export function splitVatBalance(salesVat: number, purchasesVat: number) {
     vatPayable: netVat > 0 ? netVat : 0,
     vatRefundable: netVat < 0 ? round2(Math.abs(netVat)) : 0,
   };
+}
+
+export function toIsoYmd(value: Date | string | null | undefined): string | null {
+  if (!value) return null;
+  if (typeof value === 'string') {
+    const m = value.match(/^\d{4}-\d{2}-\d{2}/);
+    if (m) return m[0];
+  }
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString().slice(0, 10);
+}
+
+/** Брой календарни дни от `fromYmd` до `toYmd` (положително ако `toYmd` е в бъдещето). */
+export function daysBetweenYmd(fromYmd: string, toYmd: string): number | null {
+  const from = Date.parse(`${fromYmd}T00:00:00Z`);
+  const to = Date.parse(`${toYmd}T00:00:00Z`);
+  if (Number.isNaN(from) || Number.isNaN(to)) return null;
+  return Math.round((to - from) / 86_400_000);
 }
