@@ -43,6 +43,7 @@ export const buildReadOnlyTools = (tenantId: string) => ({
         .filter((row) => !onlyOverdue || row.overdue)
         .sort((a, b) => (a.dueDate || '9999').localeCompare(b.dueDate || '9999'));
       return {
+        currency: 'EUR' as const,
         count: list.length,
         total: round2(list.reduce((sum, row) => sum + row.amount, 0)),
         invoices: list.slice(0, MAX_ROWS),
@@ -146,6 +147,7 @@ export const buildReadOnlyTools = (tenantId: string) => ({
       const journalBalance = splitVatBalance(journalSalesVat, journalPurchasesVat);
 
       return {
+        currency: 'EUR' as const,
         period: `${targetYear}-${String(targetMonth).padStart(2, '0')}`,
         periodStart: start,
         periodEnd: end,
@@ -202,6 +204,7 @@ export const buildReadOnlyTools = (tenantId: string) => ({
         }));
 
       return {
+        currency: 'EUR' as const,
         count: filtered.length,
         declarations: filtered.slice(0, MAX_DECLARATIONS),
         truncated: filtered.length > MAX_DECLARATIONS,
