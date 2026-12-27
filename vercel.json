@@ -1,0 +1,37 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "buildCommand": "node scripts/vercel-build.mjs",
+  "regions": ["fra1"],
+  "functions": {
+    "src/app/api/ai/**/*.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/cron/**/*.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/nap/**/*.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/invoices/[id]/send-to-nap/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/accounting/vat-export/route.ts": {
+      "maxDuration": 60
+    }
+  },
+  "schedules": {
+    "daily-deadlines": {
+      "schedule": "0 7 * * *",
+      "timezone": "Europe/Sofia",
+      "path": "/api/cron/deadlines",
+      "requestMethod": "GET"
+    },
+    "weekly-ai-cleanup": {
+      "schedule": "0 3 * * 0",
+      "timezone": "Europe/Sofia",
+      "path": "/api/ai/clean",
+      "requestMethod": "POST"
+    }
+  }
+}

@@ -1,7 +1,11 @@
 import { randomUUID } from 'crypto';
-import { mkdir, readFile, writeFile } from 'fs/promises';
 import path from 'path';
 import { isUuid } from '@/lib/utils/ids';
+import {
+  readPrivateFile,
+  resolveSafeLocalPath,
+  storePrivateFile,
+} from '@/lib/storage/private-files';
 
 export const CONTRACT_FILES_ROOT = path.join(process.cwd(), 'data', 'contract-files');
 
@@ -13,13 +17,7 @@ export function contractFileExtension(name: string) {
 }
 
 export function resolveContractFile(relative: string) {
-  if (!relative || relative.includes('..') || path.isAbsolute(relative)) {
-    throw new Error('bad path');
-  }
-  const root = path.resolve(CONTRACT_FILES_ROOT);
-  const full = path.resolve(root, relative);
-  if (full !== root && !full.startsWith(root + path.sep)) throw new Error('bad path');
-  return full;
+  return resolveSafeLocalPath(CONTRACT_FILES_ROOT, relative);
 }
 
 export async function saveContractFile(tenantId: string, contractId: string, file: File) {
@@ -30,15 +28,18 @@ export async function saveContractFile(tenantId: string, contractId: string, fil
   if (!ext) throw new Error('Файлът е PDF, Word, текст или снимка.');
   if (file.size <= 0 || file.size > 5 * 1024 * 1024) throw new Error('Файлът е до 5 MB.');
   const safe = path.basename(file.name).replace(/[^\w.\-\u0400-\u04FF ]+/g, '').slice(0, 80) || `file.${ext}`;
-  const relative = path.posix.join(tenantId, contractId, `${randomUUID()}-${safe}`);
-  const full = resolveContractFile(relative);
-  await mkdir(path.dirname(full), { recursive: true });
-  await writeFile(full, Buffer.from(await file.arrayBuffer()));
-  return { relative, downloadName: safe };
+  const relativePath = path.posix.join(tenantId, contractId, `${randomUUID()}-${safe}`);
+  const stored = await storePrivateFile({
+    namespace: 'contracts',
+    relativePath,
+    localRoot: CONTRACT_FILES_ROOT,
+    file,
+  });
+  return { relative: stored, downloadName: safe };
 }
 
-export async function readContractFile(relative: string) {
-  return readFile(resolveContractFile(relative));
+export async function readContractFile(storedPath: string) {
+  return readPrivateFile(storedPath, CONTRACT_FILES_ROOT);
 }
 
 export function contractFileLabel(contentUrl: string | null | undefined) {
